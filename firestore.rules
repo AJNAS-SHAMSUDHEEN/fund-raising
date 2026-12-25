@@ -8,7 +8,7 @@ service cloud.firestore {
     //
     // Auth Model:
     //   - Super Admins: Firebase Auth (`request.auth != null`)
-    //   - Volunteers: PIN lookup in `volunteers` (`request.auth == null`), read-only in UI
+    //   - Volunteers: Keyed lookup in `volunteerAccess/{accessKey}` (`request.auth == null`), read-only in UI
     //   - Public Donors: Unauthenticated (`request.auth == null`)
     //
     // Collections:
@@ -35,8 +35,10 @@ service cloud.firestore {
     //   5. announcements/{announcementId}
     //      - displayName, offerType, quantity, amountPaise, timestamp, isHighlighted,
     //        message, title, isActive, createdAt, updatedAt
-    //   6. volunteers/{volunteerId}
-    //      - id, name, phone, pin, assignedVenue, createdAt, updatedAt
+    //   6. volunteers/{volunteerId} (Super Admin Only)
+    //      - id, name, phone, pin, assignedVenue, accessKey, createdAt, updatedAt
+    //   6b. volunteerAccess/{accessKey} (Keyed get-only lookup; NO phone/pin)
+    //      - volunteerId, name, assignedVenue, updatedAt
     //   7. settings/{docId} (doc 'paymentConfig')
     //      - merchantUpiId, merchantDisplayName, bankAccountName, bankAccountNumber,
     //        bankIfsc, bankBranch, isUpiEnabled, instructionsMalayalam, updatedBy, updatedAt
@@ -276,7 +278,7 @@ service cloud.firestore {
 
     function isValidVolunteer(data) {
       return hasOnlyAllowedFields(data, [
-               'id', 'name', 'phone', 'pin', 'assignedVenue', 'createdAt', 'updatedAt'
+               'id', 'name', 'phone', 'pin', 'assignedVenue', 'accessKey', 'createdAt', 'updatedAt'
              ])
           && data.name is string
           && data.name.size() > 0
@@ -287,7 +289,22 @@ service cloud.firestore {
           && data.pin.size() <= 20
           && isOptionalString(data, 'id', 1, 100)
           && isOptionalString(data, 'assignedVenue', 0, 120)
+          && isOptionalString(data, 'accessKey', 0, 128)
           && (!('createdAt' in data) || data.createdAt is string || data.createdAt is timestamp)
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidVolunteerAccess(data) {
+      return hasOnlyAllowedFields(data, [
+               'volunteerId', 'name', 'assignedVenue', 'updatedAt'
+             ])
+          && data.volunteerId is string
+          && data.volunteerId.size() > 0
+          && data.volunteerId.size() <= 100
+          && data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 100
+          && isOptionalString(data, 'assignedVenue', 0, 120)
           && isNullableTimestamp(data, 'updatedAt');
     }
 
@@ -553,14 +570,24 @@ service cloud.firestore {
       allow delete: if isAuthenticated();
     }
 
-    // 6. Volunteers (Staff PIN Authentication & POS Staff)
-    // Readable for Volunteer PIN login; writes restricted to Super Admin.
+    // 6. Volunteers (Staff PIN & Phone Management - Super Admin Only)
+    // Locked to Super Admin to prevent public enumeration of volunteer phone numbers and PINs.
     match /volunteers/{volunteerId} {
-      allow read: if true;
+      allow read: if isAuthenticated();
       allow create: if isAuthenticated() && isValidVolunteer(request.resource.data);
       allow update: if isAuthenticated()
                     && isValidVolunteer(request.resource.data)
                     && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
+    }
+
+    // 6b. Volunteer Access Lookup (Keyed by non-reversible accessKey)
+    // Allows direct document `get` only; strictly blocks collection `list` enumeration.
+    // Stores no phone or PIN fields; writes restricted to Super Admin.
+    match /volunteerAccess/{accessKey} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAuthenticated() && isValidVolunteerAccess(request.resource.data);
       allow delete: if isAuthenticated();
     }
 

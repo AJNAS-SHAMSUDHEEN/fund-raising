@@ -3,7 +3,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
   User
@@ -15,8 +14,6 @@ import {
   getDoc,
   getDocs,
   deleteDoc,
-  query,
-  where,
   serverTimestamp
 } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase/client';
@@ -38,7 +35,91 @@ export interface VolunteerStaff {
   phone: string;
   pin: string;
   assignedVenue?: string;
+  accessKey?: string;
   createdAt?: string;
+}
+
+// Compact pure-JS SHA-256 fallback (for non-HTTPS LAN environments without crypto.subtle)
+function sha256FallbackHex(ascii: string): string {
+  const rightRotate = (value: number, amount: number) => (value >>> amount) | (value << (32 - amount));
+  const mathPow = Math.pow;
+  const maxWord = mathPow(2, 32);
+  let result = '';
+  const words: number[] = [];
+  const asciiBitLength = ascii.length * 8;
+  const hash: number[] = [];
+  const k: number[] = [];
+  let primeCounter = 0;
+  const isComposite: Record<number, number> = {};
+  for (let candidate = 2; primeCounter < 64; candidate++) {
+    if (!isComposite[candidate]) {
+      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+    }
+  }
+  ascii += '\x80';
+  while ((ascii.length % 64) - 56) ascii += '\x00';
+  for (let i = 0; i < ascii.length; i++) {
+    const j = ascii.charCodeAt(i);
+    words[i >> 2] |= j << (((3 - i) % 4) * 8);
+  }
+  words[words.length] = (asciiBitLength / maxWord) | 0;
+  words[words.length] = asciiBitLength;
+  for (let j = 0; j < words.length; ) {
+    const w = words.slice(j, (j += 16));
+    const oldHash = hash.slice(0);
+    for (let i = 0; i < 64; i++) {
+      const w15 = w[i - 15], w2 = w[i - 2];
+      const a = hash[0], e = hash[4];
+      const temp1 =
+        hash[7] +
+        (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) +
+        ((e & hash[5]) ^ (~e & hash[6])) +
+        k[i] +
+        (w[i] =
+          i < 16
+            ? w[i]
+            : (w[i - 16] +
+                (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) +
+                w[i - 7] +
+                (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) |
+              0);
+      const temp2 =
+        (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) +
+        ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash[7] = hash[6];
+      hash[6] = hash[5];
+      hash[5] = hash[4];
+      hash[4] = (hash[3] + temp1) | 0;
+      hash[3] = hash[2];
+      hash[2] = hash[1];
+      hash[1] = hash[0];
+      hash[0] = (temp1 + temp2) | 0;
+    }
+    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
+  }
+  for (let i = 0; i < 8; i++) {
+    for (let j = 3; j >= 0; j--) {
+      const b = (hash[i] >> (j * 8)) & 255;
+      result += (b < 16 ? '0' : '') + b.toString(16);
+    }
+  }
+  return result;
+}
+
+export async function computeVolunteerAccessKey(phone: string, pin: string): Promise<string> {
+  const cleanPhone = phone.replace(/\D/g, '').slice(-10);
+  const cleanPin = pin.trim();
+  const payload = `masjid-vol-v1:${cleanPhone}:${cleanPin}`;
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(payload);
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return sha256FallbackHex(payload);
 }
 
 interface AdminAuthContextType {
@@ -55,15 +136,12 @@ interface AdminAuthContextType {
 
 const AdminAuthContext = createContext<AdminAuthContextType | undefined>(undefined);
 
-// Initial empty volunteer state
-const DEFAULT_VOLUNTEERS: VolunteerStaff[] = [];
-
 export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [volunteers, setVolunteers] = useState<VolunteerStaff[]>([]);
 
-  // 1. Fetch Volunteers from Firestore (with local fallback)
+  // 1. Fetch Volunteers (Super Admin only) & sync missing volunteerAccess lookup docs
   const fetchVolunteers = async () => {
     try {
       const snap = await getDocs(collection(db, 'volunteers'));
@@ -72,27 +150,45 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         list.push({ id: d.id, ...(d.data() as any) });
       });
       setVolunteers(list);
-      localStorage.setItem('masjid_volunteers_cache', JSON.stringify(list));
+
+      // Backfill volunteerAccess docs for existing volunteers seamlessly
+      for (const vol of list) {
+        if (!vol.phone || !vol.pin) continue;
+        try {
+          const expectedKey = await computeVolunteerAccessKey(vol.phone, vol.pin);
+          if (vol.accessKey !== expectedKey) {
+            await setDoc(doc(db, 'volunteerAccess', expectedKey), {
+              volunteerId: vol.id,
+              name: vol.name,
+              assignedVenue: vol.assignedVenue || 'General Venue',
+              updatedAt: serverTimestamp(),
+            });
+            await setDoc(
+              doc(db, 'volunteers', vol.id),
+              { accessKey: expectedKey, updatedAt: serverTimestamp() },
+              { merge: true }
+            );
+            vol.accessKey = expectedKey;
+          }
+        } catch (syncErr) {
+          console.warn('Volunteer access sync warning:', syncErr);
+        }
+      }
       return list;
     } catch (e) {
-      console.warn('Firestore volunteers fetch error, falling back to local cache:', e);
-      try {
-        const cached = localStorage.getItem('masjid_volunteers_cache');
-        if (cached) {
-          const list = JSON.parse(cached);
-          setVolunteers(list);
-          return list;
-        }
-      } catch (err) {}
+      console.warn('Firestore volunteers fetch error:', e);
       return [];
     }
   };
 
   // 2. Listen to Firebase Auth state for Super Admins
   useEffect(() => {
-    fetchVolunteers();
+    // Wipe any legacy plaintext volunteer cache from localStorage
+    try {
+      localStorage.removeItem('masjid_volunteers_cache');
+    } catch {}
 
-    // Check volunteer session in localStorage first
+    // Check local test admin or volunteer session in localStorage first
     try {
       if (isLocalTestMode()) {
         const localAdmin = localStorage.getItem('masjid_local_test_admin_session');
@@ -118,15 +214,16 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser: User | null) => {
       if (firebaseUser) {
-        // Super Admin verified by Firebase Auth
+        // Super Admin verified by Firebase Auth (must exist in Firebase Console Users)
         setAdminUser({
           uid: firebaseUser.uid,
-          email: firebaseUser.email || 'salafimasjidkuppam@gmail.com',
-          name: 'Committee Super Admin',
+          email: firebaseUser.email || undefined,
+          name: firebaseUser.displayName || 'Committee Super Admin',
           role: 'super_admin',
         });
+        fetchVolunteers();
       } else {
-        // If no firebase user, no volunteer session, and no local test admin session
+        setVolunteers([]);
         const volSession = localStorage.getItem('masjid_volunteer_session');
         const localAdminSession = isLocalTestMode() ? localStorage.getItem('masjid_local_test_admin_session') : null;
         if (!volSession && !localAdminSession) {
@@ -139,51 +236,34 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, []);
 
-  // 3. Super Admin Email/Password Login
+  // 3. Super Admin Email/Password Login (Firebase Console Users ONLY — No Auto-Creation)
   const loginWithEmail = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     setIsLoading(true);
     const cleanEmail = email.trim().toLowerCase();
 
     try {
-      // Clear any volunteer session
       localStorage.removeItem('masjid_volunteer_session');
 
-      // Attempt standard Firebase Auth sign-in
       const cred = await signInWithEmailAndPassword(auth, cleanEmail, pass);
       const user: AdminUser = {
         uid: cred.user.uid,
         email: cred.user.email || cleanEmail,
-        name: 'Committee Super Admin',
+        name: cred.user.displayName || 'Committee Super Admin',
         role: 'super_admin',
       };
       setAdminUser(user);
+      await fetchVolunteers();
       setIsLoading(false);
       return { success: true };
     } catch (err: any) {
-      // If user does not exist yet and credentials match the authorized committee setup, auto-create
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
-        if (cleanEmail === 'salafimasjidkuppam@gmail.com' || cleanEmail === 'admin@kuppam.org') {
-          try {
-            const newCred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
-            const user: AdminUser = {
-              uid: newCred.user.uid,
-              email: newCred.user.email || cleanEmail,
-              name: 'Committee Super Admin',
-              role: 'super_admin',
-            };
-            setAdminUser(user);
-            setIsLoading(false);
-            return { success: true };
-          } catch (createErr: any) {
-            console.error('Auto create super admin error:', createErr);
-          }
-        }
-      }
-
       setIsLoading(false);
       let errorMsg = 'Invalid email or password.';
-      if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        errorMsg = 'Incorrect password. Please verify and try again.';
+      if (
+        err.code === 'auth/wrong-password' ||
+        err.code === 'auth/invalid-credential' ||
+        err.code === 'auth/user-not-found'
+      ) {
+        errorMsg = 'Incorrect email or password, or account not authorized in Firebase Console.';
       } else if (err.code === 'auth/too-many-requests') {
         errorMsg = 'Too many failed login attempts. Please wait a moment.';
       } else if (err.code === 'auth/network-request-failed') {
@@ -193,7 +273,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // 4. Counter Volunteer PIN Login
+  // 4. Counter Volunteer PIN Login (Single hashed doc get — zero public list exposure)
   const loginWithVolunteerPin = async (phone: string, pin: string): Promise<{ success: boolean; error?: string }> => {
     setIsLoading(true);
     const cleanPhone = phone.replace(/\D/g, '').slice(-10);
@@ -209,51 +289,29 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: 'PIN must be at least 4 digits.' };
     }
 
-    let matched: VolunteerStaff | undefined;
-
-    // 1. Direct query to Firestore for real-time authentication across any device
     try {
-      const q = query(collection(db, 'volunteers'), where('phone', '==', cleanPhone));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        snap.forEach((d) => {
-          const data = d.data() as VolunteerStaff;
-          if (data.pin === cleanPin) {
-            matched = { ...data, id: d.id };
-          }
-        });
+      const accessKey = await computeVolunteerAccessKey(cleanPhone, cleanPin);
+      const accessSnap = await getDoc(doc(db, 'volunteerAccess', accessKey));
+
+      if (accessSnap.exists()) {
+        const data = accessSnap.data() as {
+          volunteerId?: string;
+          name?: string;
+          assignedVenue?: string;
+        };
+        const volUser: AdminUser = {
+          uid: data.volunteerId || `vol-${accessKey.slice(0, 12)}`,
+          phone: cleanPhone,
+          name: data.name || 'Volunteer',
+          role: 'volunteer',
+        };
+        setAdminUser(volUser);
+        localStorage.setItem('masjid_volunteer_session', JSON.stringify(volUser));
+        setIsLoading(false);
+        return { success: true };
       }
     } catch (err) {
-      console.warn('Direct Firestore volunteer lookup failed, checking local memory/cache:', err);
-    }
-
-    // 2. Fallback to in-memory volunteers list
-    if (!matched) {
-      matched = volunteers.find((v) => v.phone.replace(/\D/g, '').slice(-10) === cleanPhone && v.pin === cleanPin);
-    }
-
-    // 3. Fallback to local cache
-    if (!matched) {
-      try {
-        const cached = localStorage.getItem('masjid_volunteers_cache');
-        if (cached) {
-          const list: VolunteerStaff[] = JSON.parse(cached);
-          matched = list.find((v) => v.phone.replace(/\D/g, '').slice(-10) === cleanPhone && v.pin === cleanPin);
-        }
-      } catch (e) {}
-    }
-
-    if (matched) {
-      const volUser: AdminUser = {
-        uid: matched.id,
-        phone: matched.phone,
-        name: matched.name,
-        role: 'volunteer',
-      };
-      setAdminUser(volUser);
-      localStorage.setItem('masjid_volunteer_session', JSON.stringify(volUser));
-      setIsLoading(false);
-      return { success: true };
+      console.warn('Volunteer access lookup failed:', err);
     }
 
     setIsLoading(false);
@@ -269,19 +327,26 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     if (cleanPhone.length !== 10) return { success: false, error: 'Please enter a valid 10-digit mobile number' };
     if (cleanPin.length < 4) return { success: false, error: 'PIN must be at least 4 digits' };
 
+    const accessKey = await computeVolunteerAccessKey(cleanPhone, cleanPin);
     const newVol: VolunteerStaff = {
       id: `vol-${Date.now()}`,
       name: name.trim(),
       phone: cleanPhone,
       pin: cleanPin,
       assignedVenue: assignedVenue || 'General Venue',
+      accessKey,
       createdAt: new Date().toISOString(),
     };
 
     try {
-      // Save directly to Firestore
       await setDoc(doc(db, 'volunteers', newVol.id), {
         ...newVol,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'volunteerAccess', accessKey), {
+        volunteerId: newVol.id,
+        name: newVol.name,
+        assignedVenue: newVol.assignedVenue,
         updatedAt: serverTimestamp(),
       });
     } catch (e: any) {
@@ -291,15 +356,20 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     const updated = [newVol, ...volunteers.filter((v) => v.id !== newVol.id)];
     setVolunteers(updated);
-    localStorage.setItem('masjid_volunteers_cache', JSON.stringify(updated));
 
     return { success: true };
   };
 
   // 6. Remove Volunteer (Super Admin only)
   const removeVolunteer = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    const targetVol = volunteers.find((v) => v.id === id);
     try {
       await deleteDoc(doc(db, 'volunteers', id));
+      if (targetVol) {
+        const keyToDelete =
+          targetVol.accessKey || (await computeVolunteerAccessKey(targetVol.phone, targetVol.pin));
+        await deleteDoc(doc(db, 'volunteerAccess', keyToDelete)).catch(() => {});
+      }
     } catch (e: any) {
       console.error('Firestore delete volunteer error:', e);
       return { success: false, error: `Failed to delete from database: ${e?.message || 'Error'}` };
@@ -307,7 +377,6 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     const updated = volunteers.filter((v) => v.id !== id);
     setVolunteers(updated);
-    localStorage.setItem('masjid_volunteers_cache', JSON.stringify(updated));
 
     return { success: true };
   };
@@ -336,6 +405,8 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     localStorage.removeItem('masjid_volunteer_session');
     localStorage.removeItem('masjid_local_test_admin_session');
+    localStorage.removeItem('masjid_volunteers_cache');
+    setVolunteers([]);
     try {
       await signOut(auth);
     } catch (e) {}
