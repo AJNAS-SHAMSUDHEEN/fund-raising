@@ -302,8 +302,9 @@ function OfferWorkflowContent() {
       date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
     };
 
+    let createdId = '';
     try {
-      await submitOfferToFirebase({
+      createdId = await submitOfferToFirebase({
         offerNumber: generatedOfferNumber,
         contributorName: resolvedName,
         contributorPhone: cleanPhone,
@@ -320,6 +321,8 @@ function OfferWorkflowContent() {
     } catch (err) {
       console.warn('Firebase offer write fallback to local storage:', err);
     }
+
+    const offerWithId = { ...offerRecord, id: createdId || generatedOfferNumber };
 
     // Persist to local storage for instant reactive client profile
     try {
@@ -338,7 +341,7 @@ function OfferWorkflowContent() {
     } catch (e) {}
 
     setIsSubmitting(false);
-    setSubmittedOffer(offerRecord);
+    setSubmittedOffer(offerWithId);
     setCurrentStep(4);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1994,6 +1997,15 @@ function OfferWorkflowContent() {
 
             {/* Action Buttons */}
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <Link
+                href={`/pay?offerId=${encodeURIComponent(submittedOffer.id || submittedOffer.offerNumber)}`}
+                className="btn btn-primary"
+                style={{ padding: '12px 22px', gap: '8px' }}
+              >
+                <CheckCircle2 size={16} />
+                <span>Pay Now / Partial via UPI</span>
+              </Link>
+
               <Link
                 href={`/offer/slip/${submittedOffer.offerNumber}?donor=${encodeURIComponent(submittedOffer.contributorName)}&phone=${submittedOffer.contributorPhone}&place=${encodeURIComponent(submittedOffer.contributorPlace || '')}&amount=${submittedOffer.totalOfferedPaise}&type=${submittedOffer.offerType}&qty=${submittedOffer.quantity}&plan=${encodeURIComponent(submittedOffer.commitmentType === 'one_time' ? 'One-Time' : `${submittedOffer.commitmentMonths} Months`)}`}
                 target="_blank"

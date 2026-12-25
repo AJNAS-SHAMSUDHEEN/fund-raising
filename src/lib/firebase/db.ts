@@ -20,6 +20,12 @@ import {
 } from 'firebase/firestore';
 import { db } from './client';
 import { OfferType, ReceivingEntity } from '@/lib/types';
+import {
+  isLocalTestMode,
+  readLocalTestDb,
+  subscribeLocalTestDb,
+  writeLocalTestDb,
+} from './localTestStore';
 
 export interface FirestoreOffer {
   id?: string;
@@ -79,6 +85,45 @@ export async function submitOfferToFirebase(offerData: {
 }) {
   try {
     const generatedOfferNumber = offerData.offerNumber || `OFF-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      const id = `test-offer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const nowIso = new Date().toISOString();
+      localDb.offers.unshift({
+        id,
+        ...offerData,
+        offerNumber: generatedOfferNumber,
+        contributorName: offerData.contributorName?.trim() || 'Well Wisher',
+        contributorPlace: offerData.contributorPlace?.trim() || '',
+        commitmentType: offerData.commitmentType || 'one_time',
+        commitmentMonths: offerData.commitmentMonths || 1,
+        unitRatePaise: offerData.unitRatePaise || 0,
+        eventId: offerData.eventId || 'general',
+        eventName: offerData.eventName || 'General Campaign',
+        receivingEntity: 'unit',
+        paidPaise: 0,
+        status: 'pledged',
+        createdAt: nowIso,
+      });
+      localDb.aggregates.totalOfferedPaise = (localDb.aggregates.totalOfferedPaise || 0) + offerData.totalOfferedPaise;
+      localDb.aggregates.offerCount = (localDb.aggregates.offerCount || 0) + 1;
+      if (offerData.eventId && offerData.eventId !== 'general') {
+        const ev = localDb.events[offerData.eventId] || {
+          id: offerData.eventId,
+          name: offerData.eventName || offerData.eventId,
+          totalOfferedPaise: 0,
+          totalVerifiedPaise: 0,
+          offerCount: 0,
+          verifiedCount: 0,
+        };
+        ev.totalOfferedPaise += offerData.totalOfferedPaise;
+        ev.offerCount += 1;
+        localDb.events[offerData.eventId] = ev;
+      }
+      writeLocalTestDb(localDb);
+      return id;
+    }
 
     const docRef = await addDoc(collection(db, 'offers'), {
       ...offerData,
@@ -152,6 +197,23 @@ export async function updateOfferInFirebase(
   previousPaidPaise?: number
 ) {
   try {
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      const idx = localDb.offers.findIndex((o: any) => o.id === offerId);
+      if (idx !== -1) {
+        const prev = localDb.offers[idx];
+        localDb.offers[idx] = { ...prev, ...updatedData, updatedAt: new Date().toISOString() };
+        const diffPaise = (updatedData.totalOfferedPaise ?? previousAmountPaise) - previousAmountPaise;
+        const diffPaid = updatedData.paidPaise !== undefined && previousPaidPaise !== undefined
+          ? updatedData.paidPaise - previousPaidPaise
+          : 0;
+        localDb.aggregates.totalOfferedPaise = Math.max(0, (localDb.aggregates.totalOfferedPaise || 0) + diffPaise);
+        localDb.aggregates.totalVerifiedPaise = Math.max(0, (localDb.aggregates.totalVerifiedPaise || 0) + diffPaid);
+        writeLocalTestDb(localDb);
+      }
+      return true;
+    }
+
     const offerRef = doc(db, 'offers', offerId);
     await updateDoc(offerRef, {
       ...updatedData,
@@ -259,6 +321,15 @@ export async function deleteOfferFromFirebase(
   eventId?: string
 ) {
   try {
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      localDb.offers = localDb.offers.filter((o: any) => o.id !== offerId);
+      localDb.aggregates.totalOfferedPaise = Math.max(0, (localDb.aggregates.totalOfferedPaise || 0) - Math.max(0, amountPaise));
+      localDb.aggregates.offerCount = Math.max(0, (localDb.aggregates.offerCount || 1) - 1);
+      writeLocalTestDb(localDb);
+      return true;
+    }
+
     const offerRef = doc(db, 'offers', offerId);
     await deleteDoc(offerRef);
 
@@ -328,6 +399,15 @@ export interface DonorHistory {
 
 // 2a. Sequential Atomic Receipt Number Generator (Starting from 1001)
 export async function getNextReceiptNumber(): Promise<string> {
+  if (isLocalTestMode()) {
+    const localDb = readLocalTestDb();
+    const current = localDb.aggregates.lastReceiptNumber || 1000;
+    const nextNumber = current >= 1001 ? current + 1 : 1001;
+    localDb.aggregates.lastReceiptNumber = nextNumber;
+    writeLocalTestDb(localDb);
+    return String(nextNumber);
+  }
+
   try {
     const aggregateRef = doc(db, 'campaignAggregates', 'main');
     const nextVal = await runTransaction(db, async (transaction) => {
@@ -378,6 +458,18 @@ export async function updateCashCollectionInFirebase(
   adminUserName?: string
 ) {
   try {
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      const idx = localDb.cashCollections.findIndex((c: any) => c.id === cashId);
+      if (idx !== -1) {
+        localDb.cashCollections[idx] = { ...localDb.cashCollections[idx], ...updatedData, updatedAt: new Date().toISOString() };
+        const diff = (updatedData.amountPaise ?? previousAmountPaise) - previousAmountPaise;
+        localDb.aggregates.totalVerifiedPaise = Math.max(0, (localDb.aggregates.totalVerifiedPaise || 0) + diff);
+        writeLocalTestDb(localDb);
+      }
+      return true;
+    }
+
     const cashRef = doc(db, 'cashCollections', cashId);
     const prevCashSnap = await getDoc(cashRef);
     const prevData = prevCashSnap.exists() ? prevCashSnap.data() : null;
@@ -537,6 +629,34 @@ export async function recordCashToFirebase(cashData: {
       createdAt: serverTimestamp(),
     };
 
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      const id = `test-cash-${Date.now()}`;
+      localDb.cashCollections.unshift({ ...cleanDocData, id, createdAt: new Date().toISOString() });
+      const isDirectCash = !cashData.offerId || cashData.offerId.startsWith('mock-');
+      if (cashData.offerId) {
+        const offIdx = localDb.offers.findIndex((o: any) => o.id === cashData.offerId || o.offerNumber === cashData.offerId);
+        if (offIdx !== -1) {
+          const o = localDb.offers[offIdx];
+          const newPaid = (Number(o.paidPaise) || 0) + cashData.amountPaise;
+          localDb.offers[offIdx] = {
+            ...o,
+            paidPaise: newPaid,
+            status: newPaid >= Number(o.totalOfferedPaise || 0) ? 'verified' : 'partial',
+          };
+        }
+      }
+      localDb.aggregates.totalVerifiedPaise = (localDb.aggregates.totalVerifiedPaise || 0) + cashData.amountPaise;
+      localDb.aggregates.totalCashPaise = (localDb.aggregates.totalCashPaise || 0) + cashData.amountPaise;
+      localDb.aggregates.verifiedCount = (localDb.aggregates.verifiedCount || 0) + 1;
+      if (isDirectCash) {
+        localDb.aggregates.totalOfferedPaise = (localDb.aggregates.totalOfferedPaise || 0) + cashData.amountPaise;
+        localDb.aggregates.offerCount = (localDb.aggregates.offerCount || 0) + 1;
+      }
+      writeLocalTestDb(localDb);
+      return id;
+    }
+
     const docRef = await addDoc(collection(db, 'cashCollections'), cleanDocData);
 
     // If linked to an offer, update paidPaise and status on that offer document
@@ -669,6 +789,57 @@ export async function getDonorHistoryByPhone(phoneInput: string): Promise<DonorH
   const variants = getPhoneQueryVariants(phoneInput);
   if (variants.length === 0) return result;
 
+  if (isLocalTestMode()) {
+    const localDb = readLocalTestDb();
+    localDb.offers.forEach((data: any) => {
+      const pVariants = getPhoneQueryVariants(data.contributorPhone || '');
+      if (pVariants.some((v) => variants.includes(v))) {
+        if (data.contributorName && result.contributorName === 'Well Wisher') {
+          result.contributorName = data.contributorName;
+        }
+        if (data.contributorPlace && !result.contributorPlace) {
+          result.contributorPlace = data.contributorPlace;
+        }
+        const total = Number(data.totalOfferedPaise) || 0;
+        const paid = Number(data.paidPaise) || 0;
+        result.totalOfferedPaise += total;
+        result.totalPaidPaise += paid;
+        result.offers.push({
+          id: data.id,
+          offerType: data.offerType || 'custom',
+          quantity: data.quantity || 1,
+          totalOfferedPaise: total,
+          paidPaise: paid,
+          remainingPaise: Math.max(0, total - paid),
+          status: data.status || 'pledged',
+          date: data.createdAt ? new Date(data.createdAt).toLocaleDateString('en-IN') : 'Recent',
+          eventName: data.eventName,
+          eventId: data.eventId,
+        });
+      }
+    });
+    localDb.cashCollections.forEach((data: any) => {
+      const pVariants = getPhoneQueryVariants(data.contributorPhone || '');
+      if (pVariants.some((v) => variants.includes(v))) {
+        if (data.contributorName && result.contributorName === 'Well Wisher') {
+          result.contributorName = data.contributorName;
+        }
+        if (data.contributorPlace && !result.contributorPlace) {
+          result.contributorPlace = data.contributorPlace;
+        }
+        result.recentCashPayments.push({
+          id: data.id,
+          receiptNumber: data.receiptNumber || 'CASH-REC',
+          amountPaise: Number(data.amountPaise) || 0,
+          date: data.createdAt ? new Date(data.createdAt).toLocaleDateString('en-IN') : 'Recent',
+          eventName: data.eventName,
+        });
+      }
+    });
+    result.remainingPaise = Math.max(0, result.totalOfferedPaise - result.totalPaidPaise);
+    return result;
+  }
+
   // 1. Try Firebase query first
   try {
     const offersQ = query(
@@ -781,6 +952,22 @@ export function subscribeToEventAggregates(
   eventId: string,
   onUpdate: (data: { totalOfferedPaise: number; totalVerifiedPaise: number; offerCount: number; name?: string }) => void
 ): Unsubscribe {
+  if (isLocalTestMode()) {
+    return subscribeLocalTestDb((state) => {
+      const d = state.events[eventId];
+      if (d) {
+        onUpdate({
+          totalOfferedPaise: d.totalOfferedPaise || 0,
+          totalVerifiedPaise: d.totalVerifiedPaise || 0,
+          offerCount: d.offerCount || 0,
+          name: d.name || eventId,
+        });
+      } else {
+        onUpdate({ totalOfferedPaise: 0, totalVerifiedPaise: 0, offerCount: 0, name: eventId });
+      }
+    });
+  }
+
   const eventRef = doc(db, 'events', eventId);
 
   return onSnapshot(
@@ -814,6 +1001,21 @@ export function subscribeToEventAggregates(
 export function subscribeToCampaignAggregates(
   onUpdate: (data: CampaignAggregatesData) => void
 ): Unsubscribe {
+  if (isLocalTestMode()) {
+    return subscribeLocalTestDb((state) => {
+      onUpdate({
+        targetAmountPaise: state.aggregates.targetAmountPaise,
+        totalOfferedPaise: state.aggregates.totalOfferedPaise,
+        totalVerifiedPaise: state.aggregates.totalVerifiedPaise,
+        offerCount: state.aggregates.offerCount,
+        verifiedCount: state.aggregates.verifiedCount,
+        centCount: state.aggregates.centCount,
+        sqFtCount: state.aggregates.sqFtCount,
+        musallaCount: state.aggregates.musallaCount,
+      });
+    });
+  }
+
   const docRef = doc(db, 'campaignAggregates', 'main');
 
   return onSnapshot(
@@ -873,6 +1075,17 @@ export async function fetchUserContributionsFromFirebase(phone: string) {
     const variants = getPhoneQueryVariants(phone);
     if (variants.length === 0) {
       return { offers: [], cashList: [] };
+    }
+
+    if (isLocalTestMode()) {
+      const localDb = readLocalTestDb();
+      const offers = localDb.offers.filter((o: any) =>
+        getPhoneQueryVariants(o.contributorPhone || '').some((v) => variants.includes(v))
+      );
+      const cashList = localDb.cashCollections.filter((c: any) =>
+        getPhoneQueryVariants(c.contributorPhone || '').some((v) => variants.includes(v))
+      );
+      return { offers, cashList };
     }
 
     const offersQuery = query(

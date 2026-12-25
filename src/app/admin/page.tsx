@@ -8,6 +8,8 @@ import { INITIAL_CAMPAIGN, INITIAL_AGGREGATES } from '@/lib/state/mockStore';
 import { CampaignAggregates, CampaignEvent, CashCollection } from '@/lib/types';
 import { formatINRFromPaise } from '@/lib/calculations/currency';
 import { subscribeToCampaignAggregates } from '@/lib/firebase/db';
+import { subscribeToUpiPayments } from '@/lib/firebase/payments';
+import { isLocalTestMode, subscribeLocalTestDb } from '@/lib/firebase/localTestStore';
 import {
   TrendingUp,
   CreditCard,
@@ -29,16 +31,47 @@ export default function AdminOverviewPage() {
   const campaign = INITIAL_CAMPAIGN;
 
   useEffect(() => {
-    const unsubAgg = subscribeToCampaignAggregates((data) => {
+    const unsubAgg = subscribeToCampaignAggregates((data: any) => {
       setAggregates((prev) => ({
         ...prev,
-        totalVerifiedPaise: data.totalVerifiedPaise || prev.totalVerifiedPaise,
-        totalOffersCount: data.offerCount || prev.totalOffersCount,
-        totalCentUnits: data.centCount || prev.totalCentUnits,
-        totalSqFtUnits: data.sqFtCount || prev.totalSqFtUnits,
-        totalMusallaUnits: data.musallaCount || prev.totalMusallaUnits,
+        totalVerifiedPaise: data.totalVerifiedPaise ?? prev.totalVerifiedPaise,
+        totalOnlinePaise: data.totalOnlinePaise ?? prev.totalOnlinePaise,
+        totalCashPaise: data.totalCashPaise ?? prev.totalCashPaise,
+        totalOffersCount: data.offerCount ?? prev.totalOffersCount,
+        totalCentUnits: data.centCount ?? prev.totalCentUnits,
+        totalSqFtUnits: data.sqFtCount ?? prev.totalSqFtUnits,
+        totalMusallaUnits: data.musallaCount ?? prev.totalMusallaUnits,
       }));
     });
+
+    let pendingCashCnt = 0;
+    let pendingUpiCnt = 0;
+    const syncPending = () => setPendingVerificationCount(pendingCashCnt + pendingUpiCnt);
+
+    const unsubUpi = subscribeToUpiPayments((payments) => {
+      pendingUpiCnt = payments.filter(
+        (p) => p.status === 'pending_verification' || p.status === 'review_required'
+      ).length;
+      const verifiedOnlinePaise = payments
+        .filter((p) => p.status === 'verified_paid')
+        .reduce((sum, p) => sum + (Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0), 0);
+      setAggregates((prev) => ({ ...prev, totalOnlinePaise: verifiedOnlinePaise }));
+      syncPending();
+    });
+
+    if (isLocalTestMode()) {
+      const unsubLocal = subscribeLocalTestDb((state) => {
+        const list = (state.cashCollections || []).slice(0, 10);
+        pendingCashCnt = (state.cashCollections || []).filter((c: any) => c.status === 'pending_verification').length;
+        setRecentCash(list as any);
+        syncPending();
+      });
+      return () => {
+        unsubAgg();
+        unsubUpi();
+        unsubLocal();
+      };
+    }
 
     // Real-time events from Firestore
     const eventsQuery = query(collection(db, 'events'), orderBy('createdAt', 'desc'));
@@ -74,11 +107,13 @@ export default function AdminOverviewPage() {
         } as any);
       });
       setRecentCash(list);
-      setPendingVerificationCount(pendingCount);
+      pendingCashCnt = pendingCount;
+      syncPending();
     }, (err) => console.warn('Cash snapshot error:', err));
 
     return () => {
       unsubAgg();
+      unsubUpi();
       unsubEvents();
       unsubCash();
     };
@@ -206,7 +241,7 @@ export default function AdminOverviewPage() {
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
             <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              Online (Razorpay)
+              Online (SBI UPI)
             </span>
             <div style={{
               width: '36px',
@@ -231,7 +266,7 @@ export default function AdminOverviewPage() {
             {formatINRFromPaise(aggregates.totalOnlinePaise)}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '8px' }}>
-            Direct Gateway Settlements
+            Verified SBI Merchant UPI Credits
           </div>
         </div>
 

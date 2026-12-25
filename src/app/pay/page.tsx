@@ -1,0 +1,1471 @@
+'use client';
+
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Copy,
+  FileCheck2,
+  Handshake,
+  Image as ImageIcon,
+  QrCode,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Upload,
+} from 'lucide-react';
+import { useUserSession } from '@/lib/state/userSession';
+import { formatINR, formatINRFromPaise } from '@/lib/calculations/currency';
+import { fetchUserContributionsFromFirebase } from '@/lib/firebase/db';
+import {
+  fetchPaymentByIdOrRef,
+  fetchUserUpiPayments,
+  getPaymentSettings,
+  initiateUpiPaymentAttempt,
+  submitUtrProof,
+} from '@/lib/firebase/payments';
+import {
+  calculateOfferBalanceBreakdown,
+  DEFAULT_PAYMENT_SETTINGS,
+  validateUtrFormat,
+} from '@/lib/payments/paymentLogic';
+import { PaymentRecord, PaymentSettingsConfig } from '@/lib/types/payment';
+import CountryCodeSelect from '@/components/common/CountryCodeSelect';
+import { buildStoredPhoneNumber, validatePhoneNumber } from '@/lib/utils/phone';
+
+interface OfferSummaryItem {
+  id: string;
+  offerNumber: string;
+  offerType: string;
+  quantity: number;
+  totalOfferedPaise: number;
+  paidPaise: number;
+  eventId?: string;
+  eventName?: string;
+  receivingEntity?: 'unit' | 'district' | 'external';
+  status?: string;
+}
+
+async function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image format.'));
+      img.onload = () => {
+        const maxWidth = 900;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.72));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function PayWorkflowContent() {
+  const searchParams = useSearchParams();
+  const { session } = useUserSession();
+
+  const offerIdParam = searchParams.get('offerId') || '';
+  const attemptIdParam = searchParams.get('attemptId') || '';
+  const amountParam = searchParams.get('amount') || '';
+  const nameParam = searchParams.get('name') || '';
+  const phoneParam = searchParams.get('phone') || '';
+
+  const [settings, setSettings] = useState<PaymentSettingsConfig>(DEFAULT_PAYMENT_SETTINGS);
+  const [userOffers, setUserOffers] = useState<OfferSummaryItem[]>([]);
+  const [userPayments, setUserPayments] = useState<PaymentRecord[]>([]);
+  const [isLoadingContext, setIsLoadingContext] = useState(true);
+
+  // Payment mode: 'offer' | 'direct'
+  const [mode, setMode] = useState<'offer' | 'direct'>(offerIdParam ? 'offer' : 'direct');
+  const [selectedOfferId, setSelectedOfferId] = useState<string>(offerIdParam);
+
+  // Contributor & Amount inputs
+  const [contributorName, setContributorName] = useState(nameParam || session.name || '');
+  const [countryCode, setCountryCode] = useState('+91');
+  const [phoneInput, setPhoneInput] = useState(phoneParam || session.phone || '');
+  const [placeInput, setPlaceInput] = useState('');
+  const [amountRupeesInput, setAmountRupeesInput] = useState(amountParam || '');
+  const [notesInput, setNotesInput] = useState('');
+
+  // Active Attempt & Steps: 'configure' | 'upi_pay' | 'submitted'
+  const [stage, setStage] = useState<'configure' | 'upi_pay' | 'submitted'>('configure');
+  const [activeAttempt, setActiveAttempt] = useState<PaymentRecord | null>(null);
+
+  // UTR Proof form
+  const [utrInput, setUtrInput] = useState('');
+  const [actualPaidRupeesInput, setActualPaidRupeesInput] = useState('');
+  const [payerNameInput, setPayerNameInput] = useState('');
+  const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
+
+  const [isBusy, setIsBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Populate session details when loaded
+  useEffect(() => {
+    if (!contributorName && session.name) setContributorName(session.name);
+    if (!phoneInput && session.phone) {
+      if (session.phone.startsWith('+')) {
+        setPhoneInput(session.phone.replace(/^\+91/, ''));
+      } else {
+        setPhoneInput(session.phone);
+      }
+    }
+  }, [session, contributorName, phoneInput]);
+
+  // Load Merchant Settings, Existing Offers, and Existing Attempt (if attemptIdParam)
+  useEffect(() => {
+    let mounted = true;
+    async function load() {
+      setIsLoadingContext(true);
+      try {
+        const cfg = await getPaymentSettings();
+        if (mounted) setSettings(cfg);
+
+        // Resume attempt if ?attemptId=... is present
+        if (attemptIdParam) {
+          const existing = await fetchPaymentByIdOrRef(attemptIdParam);
+          if (existing && mounted) {
+            setActiveAttempt(existing);
+            setActualPaidRupeesInput(
+              String(
+                Math.round(
+                  (existing.actualPaidPaise || existing.expectedAmountPaise) / 100
+                )
+              )
+            );
+            setUtrInput(existing.utrNumber || '');
+            setPayerNameInput(existing.payerName || existing.contributorName || '');
+            setScreenshotDataUrl(existing.screenshotUrl || '');
+            setMode(existing.offerId ? 'offer' : 'direct');
+            if (existing.status === 'pending_verification' || existing.status === 'verified_paid') {
+              setStage('submitted');
+            } else {
+              setStage('upi_pay');
+            }
+          }
+        }
+
+        const lookupPhone = (phoneParam || session.phone || '').trim();
+        if (lookupPhone) {
+          const [{ offers }, payments] = await Promise.all([
+            fetchUserContributionsFromFirebase(lookupPhone),
+            fetchUserUpiPayments(lookupPhone),
+          ]);
+
+          if (mounted) {
+            const mappedOffers: OfferSummaryItem[] = (offers || []).map((o: any) => ({
+              id: o.id,
+              offerNumber: o.offerNumber || o.id,
+              offerType: o.offerType || 'cash',
+              quantity: o.quantity || 1,
+              totalOfferedPaise: Number(o.totalOfferedPaise) || 0,
+              paidPaise: Number(o.paidPaise) || 0,
+              eventId: o.eventId || 'general',
+              eventName: o.eventName || 'General Campaign',
+              receivingEntity: o.receivingEntity || 'unit',
+              status: o.status || 'pledged',
+            }));
+            setUserOffers(mappedOffers);
+            setUserPayments(payments || []);
+
+            const unpaid = mappedOffers.filter(
+              (o) => o.totalOfferedPaise - o.paidPaise > 0 && o.status !== 'cancelled'
+            );
+
+            if (offerIdParam) {
+              const found = mappedOffers.find(
+                (o) => o.id === offerIdParam || o.offerNumber === offerIdParam
+              );
+              if (found) {
+                setMode('offer');
+                setSelectedOfferId(found.id);
+                if (!amountParam) {
+                  const remRupees = Math.max(
+                    1,
+                    Math.round((found.totalOfferedPaise - found.paidPaise) / 100)
+                  );
+                  setAmountRupeesInput(String(remRupees));
+                }
+              }
+            } else if (!amountParam && unpaid.length > 0 && !attemptIdParam) {
+              setMode('offer');
+              setSelectedOfferId(unpaid[0].id);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Error loading pay context:', err);
+      } finally {
+        if (mounted) setIsLoadingContext(false);
+      }
+    }
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [attemptIdParam, offerIdParam, amountParam, phoneParam, session.phone]);
+
+  const unpaidOffers = useMemo(
+    () =>
+      userOffers.filter(
+        (o) => o.totalOfferedPaise - o.paidPaise > 0 && o.status !== 'cancelled'
+      ),
+    [userOffers]
+  );
+
+  const selectedOffer = useMemo(
+    () =>
+      userOffers.find(
+        (o) => o.id === selectedOfferId || o.offerNumber === selectedOfferId
+      ) || null,
+    [userOffers, selectedOfferId]
+  );
+
+  const offerPendingPaise = useMemo(() => {
+    if (!selectedOffer) return 0;
+    return userPayments
+      .filter(
+        (p) =>
+          (p.offerId === selectedOffer.id || p.offerNumber === selectedOffer.offerNumber) &&
+          (p.status === 'pending_verification' || p.status === 'review_required')
+      )
+      .reduce((sum, p) => sum + (p.actualPaidPaise || p.expectedAmountPaise), 0);
+  }, [selectedOffer, userPayments]);
+
+  const currentEnteredPaise = Math.round((parseFloat(amountRupeesInput) || 0) * 100);
+
+  const offerBreakdown = useMemo(() => {
+    if (!selectedOffer) return null;
+    return calculateOfferBalanceBreakdown({
+      totalOfferedPaise: selectedOffer.totalOfferedPaise,
+      verifiedPaidPaise: selectedOffer.paidPaise,
+      pendingPaise: offerPendingPaise,
+      currentAttemptPaise: currentEnteredPaise,
+    });
+  }, [selectedOffer, offerPendingPaise, currentEnteredPaise]);
+
+  // Quick partial chips for Offer mode
+  const offerQuickAmounts = useMemo(() => {
+    if (!offerBreakdown || offerBreakdown.remainingBalancePaise <= 0) return [];
+    const remRupees = Math.round(offerBreakdown.remainingBalancePaise / 100);
+    const halfRupees = Math.round(remRupees / 2);
+    const candidates = [remRupees, halfRupees, 50000, 25000, 10000, 5000, 2000, 1000];
+    const unique = Array.from(new Set(candidates)).filter((r) => r >= 1 && r <= remRupees);
+    return unique.slice(0, 5);
+  }, [offerBreakdown]);
+
+  // Initiate Payment Attempt (before opening UPI)
+  const handleInitiatePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    const parsedRupees = parseFloat(amountRupeesInput);
+    if (isNaN(parsedRupees) || parsedRupees <= 0) {
+      setErrorMsg('ദയവായി സാധുവായ തുക നൽകുക (Please enter a valid payment amount in Rupees).');
+      return;
+    }
+    const expectedAmountPaise = Math.round(parsedRupees * 100);
+
+    const phoneValidation = validatePhoneNumber(phoneInput, countryCode);
+    if (!phoneValidation.isValid) {
+      setErrorMsg(phoneValidation.error || 'Please enter a valid mobile number.');
+      return;
+    }
+    const cleanPhone = buildStoredPhoneNumber(phoneInput, countryCode);
+
+    if (mode === 'offer' && !selectedOffer) {
+      setErrorMsg('Please select an Offer to pay towards, or switch to Direct Contribution.');
+      return;
+    }
+
+    try {
+      setIsBusy(true);
+      const attempt = await initiateUpiPaymentAttempt({
+        expectedAmountPaise,
+        contributorName: contributorName.trim() || 'Well Wisher',
+        contributorPhone: cleanPhone,
+        contributorPlace: placeInput.trim(),
+        offerId: mode === 'offer' && selectedOffer ? selectedOffer.id : null,
+        offerNumber: mode === 'offer' && selectedOffer ? selectedOffer.offerNumber : null,
+        offerTitle:
+          mode === 'offer' && selectedOffer
+            ? `${selectedOffer.quantity} ${selectedOffer.offerType.toUpperCase()} Offer`
+            : null,
+        offerType: mode === 'offer' && selectedOffer ? selectedOffer.offerType : 'cash',
+        offerTotalPaise: mode === 'offer' && selectedOffer ? selectedOffer.totalOfferedPaise : null,
+        remainingOfferPaise:
+          mode === 'offer' && offerBreakdown ? offerBreakdown.remainingBalancePaise : undefined,
+        eventId: selectedOffer?.eventId || 'general',
+        eventName: selectedOffer?.eventName || 'General Campaign',
+        receivingEntity: selectedOffer?.receivingEntity || 'unit',
+        notes: notesInput.trim(),
+      });
+
+      setActiveAttempt(attempt);
+      setActualPaidRupeesInput(String(Math.round(attempt.expectedAmountPaise / 100)));
+      setPayerNameInput(attempt.contributorName);
+      setUtrInput('');
+      setScreenshotDataUrl('');
+      setStage('upi_pay');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Could not initiate payment attempt.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // Screenshot upload handler
+  const handleScreenshotChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setScreenshotDataUrl(dataUrl);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Could not load screenshot image.');
+    }
+  };
+
+  // Submit UTR proof
+  const handleSubmitUtr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeAttempt) return;
+    setErrorMsg(null);
+
+    const utrCheck = validateUtrFormat(utrInput);
+    if (!utrCheck.isValid) {
+      setErrorMsg(utrCheck.error || 'Invalid UTR number.');
+      return;
+    }
+
+    const actualRupees = parseFloat(actualPaidRupeesInput);
+    if (isNaN(actualRupees) || actualRupees <= 0) {
+      setErrorMsg('ദയവായി നൽകിയ യഥാർത്ഥ തുക രേഖപ്പെടുത്തുക (Please enter actual paid amount).');
+      return;
+    }
+
+    try {
+      setIsBusy(true);
+      const updated = await submitUtrProof({
+        paymentId: activeAttempt.id,
+        utrNumber: utrCheck.normalized,
+        actualPaidPaise: Math.round(actualRupees * 100),
+        payerName: payerNameInput.trim(),
+        screenshotUrl: screenshotDataUrl,
+      });
+
+      setActiveAttempt(updated);
+      setStage('submitted');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to submit UTR.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleCopyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(settings.merchantUpiId);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2500);
+    } catch {}
+  };
+
+  const handleCopyRef = async () => {
+    if (!activeAttempt) return;
+    try {
+      await navigator.clipboard.writeText(activeAttempt.paymentReference);
+      setCopiedRef(true);
+      setTimeout(() => setCopiedRef(false), 2500);
+    } catch {}
+  };
+
+  const claimedDiffPaise =
+    activeAttempt && actualPaidRupeesInput
+      ? Math.round((parseFloat(actualPaidRupeesInput) || 0) * 100) - activeAttempt.expectedAmountPaise
+      : 0;
+
+  return (
+    <div style={{ padding: 'var(--space-8) 0 var(--space-16)', background: 'var(--bg-base)', minHeight: '85vh' }}>
+      <div className="container" style={{ maxWidth: '780px' }}>
+        {/* Back Link */}
+        <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <Link
+            href={attemptIdParam ? '/history' : '/'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '0.88rem',
+              fontWeight: 700,
+              color: 'var(--brand-800)',
+              textDecoration: 'none',
+            }}
+          >
+            <ArrowLeft size={16} />
+            <span>{attemptIdParam ? 'Back to Payment History' : 'Back to Home'}</span>
+          </Link>
+
+          <Link
+            href="/history"
+            style={{
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: '#4F46E5',
+              textDecoration: 'none',
+            }}
+          >
+            View My Payments &amp; Pending Proofs →
+          </Link>
+        </div>
+
+        {/* Page Header */}
+        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+          <span className="badge badge-brand" style={{ marginBottom: '8px' }}>
+            <ShieldCheck size={14} /> Official SBI Merchant UPI Payment
+          </span>
+          <h1 style={{ fontSize: 'clamp(1.5rem, 3.5vw, 2.1rem)', fontWeight: 900, color: 'var(--brand-900)', margin: '4px 0' }}>
+            Salafi Masjid Contribution Payment
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
+            Pay full or partial Offer amounts or make a Direct Contribution via UPI with verified receipting.
+          </p>
+        </div>
+
+        {errorMsg && (
+          <div
+            style={{
+              background: '#FEF2F2',
+              border: '1.5px solid #FECACA',
+              color: '#B91C1C',
+              borderRadius: '14px',
+              padding: '14px 16px',
+              marginBottom: '20px',
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '10px',
+              fontSize: '0.9rem',
+              fontWeight: 600,
+            }}
+          >
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STAGE 1: CONFIGURE PAYMENT AMOUNT (OFFER OR DIRECT)          */}
+        {/* ============================================================ */}
+        {stage === 'configure' && (
+          <form
+            onSubmit={handleInitiatePayment}
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '24px',
+              padding: 'clamp(20px, 4vw, 32px)',
+              border: '1px solid var(--border-light)',
+              boxShadow: 'var(--shadow-md)',
+            }}
+          >
+            {/* Mode Switcher */}
+            <div style={{ marginBottom: '22px' }}>
+              <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 800, color: 'var(--brand-900)', marginBottom: '8px', textTransform: 'uppercase' }}>
+                1. Contribution Mode (പേയ്‌മെന്റ് രീതി)
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('offer');
+                    setErrorMsg(null);
+                    if (!selectedOfferId && unpaidOffers.length > 0) {
+                      setSelectedOfferId(unpaidOffers[0].id);
+                    }
+                  }}
+                  style={{
+                    padding: '14px 12px',
+                    borderRadius: '14px',
+                    border: mode === 'offer' ? '2.5px solid var(--brand-800)' : '1px solid var(--border-medium)',
+                    background: mode === 'offer' ? 'var(--brand-50)' : '#FFFFFF',
+                    color: mode === 'offer' ? 'var(--brand-900)' : 'var(--text-muted)',
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <Handshake size={20} color={mode === 'offer' ? 'var(--brand-800)' : 'currentColor'} />
+                  <span>Pay Against Offer</span>
+                  <small style={{ fontSize: '0.74rem', fontWeight: 600 }}>
+                    Full or Partial ({unpaidOffers.length} active)
+                  </small>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('direct');
+                    setErrorMsg(null);
+                  }}
+                  style={{
+                    padding: '14px 12px',
+                    borderRadius: '14px',
+                    border: mode === 'direct' ? '2.5px solid #059669' : '1px solid var(--border-medium)',
+                    background: mode === 'direct' ? '#ECFDF5' : '#FFFFFF',
+                    color: mode === 'direct' ? '#064E3B' : 'var(--text-muted)',
+                    fontWeight: 800,
+                    fontSize: '0.92rem',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <Coins size={20} color={mode === 'direct' ? '#059669' : 'currentColor'} />
+                  <span>Direct Contribution</span>
+                  <small style={{ fontSize: '0.74rem', fontWeight: 600 }}>
+                    No Offer required
+                  </small>
+                </button>
+              </div>
+            </div>
+
+            {/* OFFER MODE PANEL */}
+            {mode === 'offer' && (
+              <div
+                style={{
+                  background: '#F8FAFC',
+                  borderRadius: '16px',
+                  padding: '18px',
+                  border: '1px solid #E2E8F0',
+                  marginBottom: '22px',
+                }}
+              >
+                {isLoadingContext ? (
+                  <p style={{ margin: 0, color: '#64748B', fontSize: '0.88rem' }}>Loading your offers...</p>
+                ) : unpaidOffers.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '12px 0' }}>
+                    <p style={{ margin: '0 0 12px', color: '#475569', fontSize: '0.9rem', fontWeight: 600 }}>
+                      No pending offers found under mobile number {phoneInput || 'not set'}.
+                    </p>
+                    <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => setMode('direct')}
+                        className="btn btn-primary"
+                        style={{ padding: '9px 18px', fontSize: '0.86rem' }}
+                      >
+                        Switch to Direct Contribution
+                      </button>
+                      <Link
+                        href="/offer"
+                        className="btn btn-outline"
+                        style={{ padding: '9px 18px', fontSize: '0.86rem' }}
+                      >
+                        Create New Offer
+                      </Link>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                      Select Active Offer
+                    </label>
+                    <select
+                      value={selectedOffer?.id || ''}
+                      onChange={(e) => {
+                        setSelectedOfferId(e.target.value);
+                        const found = unpaidOffers.find((o) => o.id === e.target.value);
+                        if (found) {
+                          const rem = Math.max(1, Math.round((found.totalOfferedPaise - found.paidPaise) / 100));
+                          setAmountRupeesInput(String(rem));
+                        }
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: '1.5px solid #CBD5E1',
+                        fontSize: '0.92rem',
+                        fontWeight: 700,
+                        background: '#FFFFFF',
+                        marginBottom: '14px',
+                      }}
+                    >
+                      {unpaidOffers.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.offerNumber} — {o.quantity} {o.offerType.toUpperCase()} (Remaining: {formatINRFromPaise(o.totalOfferedPaise - o.paidPaise)})
+                        </option>
+                      ))}
+                    </select>
+
+                    {offerBreakdown && (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
+                          gap: '10px',
+                          background: '#FFFFFF',
+                          padding: '14px',
+                          borderRadius: '12px',
+                          border: '1px solid #CBD5E1',
+                        }}
+                      >
+                        <div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block' }}>
+                            Original Offer
+                          </span>
+                          <strong style={{ fontSize: '1.05rem', color: '#0F172A' }}>
+                            {formatINRFromPaise(offerBreakdown.totalOfferedPaise)}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block' }}>
+                            Verified Paid
+                          </span>
+                          <strong style={{ fontSize: '1.05rem', color: '#16A34A' }}>
+                            {formatINRFromPaise(offerBreakdown.verifiedPaidPaise)}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block' }}>
+                            Current Payment
+                          </span>
+                          <strong style={{ fontSize: '1.05rem', color: '#2563EB' }}>
+                            {formatINRFromPaise(offerBreakdown.currentAttemptPaise)}
+                          </strong>
+                        </div>
+
+                        <div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block' }}>
+                            Remaining After
+                          </span>
+                          <strong style={{ fontSize: '1.05rem', color: offerBreakdown.remainingAfterCurrentPaise > 0 ? '#D97706' : '#16A34A' }}>
+                            {formatINRFromPaise(offerBreakdown.remainingAfterCurrentPaise)}
+                          </strong>
+                        </div>
+                      </div>
+                    )}
+
+                    {offerPendingPaise > 0 && (
+                      <div
+                        style={{
+                          marginTop: '10px',
+                          padding: '8px 12px',
+                          borderRadius: '8px',
+                          background: '#FEF3C7',
+                          color: '#92400E',
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        ℹ️ Note: You currently have {formatINRFromPaise(offerPendingPaise)} awaiting admin verification on this offer.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* AMOUNT INPUT */}
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: 800, color: 'var(--brand-900)', marginBottom: '6px' }}>
+                {mode === 'offer'
+                  ? '2. Payment Amount (₹) — Full or Partial Allowed *'
+                  : '2. Direct Contribution Amount (₹) *'}
+              </label>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'stretch',
+                  background: '#FFFFFF',
+                  borderRadius: '14px',
+                  border: '2px solid var(--brand-700)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '12px 18px',
+                    background: 'var(--brand-800)',
+                    color: '#FFFFFF',
+                    fontSize: '1.4rem',
+                    fontWeight: 900,
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  ₹
+                </div>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={
+                    mode === 'offer' && offerBreakdown
+                      ? Math.max(1, Math.round(offerBreakdown.remainingBalancePaise / 100))
+                      : undefined
+                  }
+                  placeholder="Enter amount to pay now"
+                  value={amountRupeesInput}
+                  onChange={(e) => setAmountRupeesInput(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '12px 16px',
+                    fontSize: '1.45rem',
+                    fontWeight: 900,
+                    border: 'none',
+                    outline: 'none',
+                    color: '#0F172A',
+                  }}
+                />
+              </div>
+
+              {/* Quick Chips */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
+                {mode === 'offer'
+                  ? offerQuickAmounts.map((amt, idx) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setAmountRupeesInput(String(amt))}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          border:
+                            amountRupeesInput === String(amt)
+                              ? '2px solid var(--brand-800)'
+                              : '1px solid #CBD5E1',
+                          background:
+                            amountRupeesInput === String(amt) ? 'var(--brand-800)' : '#F8FAFC',
+                          color: amountRupeesInput === String(amt) ? '#FFFFFF' : '#334155',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {idx === 0 ? `Full (${formatINR(amt)})` : formatINR(amt)}
+                      </button>
+                    ))
+                  : [25000, 10000, 5000, 2000, 1000, 500].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setAmountRupeesInput(String(amt))}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          border:
+                            amountRupeesInput === String(amt)
+                              ? '2px solid var(--brand-800)'
+                              : '1px solid #CBD5E1',
+                          background:
+                            amountRupeesInput === String(amt) ? 'var(--brand-800)' : '#F8FAFC',
+                          color: amountRupeesInput === String(amt) ? '#FFFFFF' : '#334155',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {formatINR(amt)}
+                      </button>
+                    ))}
+              </div>
+            </div>
+
+            {/* CONTRIBUTOR DETAILS */}
+            <div
+              style={{
+                background: '#F8FAFC',
+                borderRadius: '16px',
+                padding: '16px',
+                border: '1px solid #E2E8F0',
+                marginBottom: '22px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+              }}
+            >
+              <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#334155', textTransform: 'uppercase' }}>
+                3. Contributor Details (രസീതിനുള്ള വിവരങ്ങൾ)
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contributor Name"
+                    value={contributorName}
+                    onChange={(e) => setContributorName(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      fontSize: '0.92rem',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                    Mobile Number *
+                  </label>
+                  <div style={{ display: 'flex', width: '100%' }}>
+                    <CountryCodeSelect
+                      value={countryCode}
+                      onChange={setCountryCode}
+                      style={{ borderRadius: '10px 0 0 10px', height: '42px' }}
+                    />
+                    <input
+                      type="tel"
+                      required
+                      maxLength={15}
+                      placeholder="10-digit mobile"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: '10px 12px',
+                        borderRadius: '0 10px 10px 0',
+                        border: '1px solid #CBD5E1',
+                        borderLeft: 'none',
+                        background: '#FFFFFF',
+                        fontSize: '0.92rem',
+                        fontWeight: 700,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                    Place / Locality
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Kuppam, Taliparamba"
+                    value={placeInput}
+                    onChange={(e) => setPlaceInput(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      fontSize: '0.9rem',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                    Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Optional remark"
+                    value={notesInput}
+                    onChange={(e) => setNotesInput(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      fontSize: '0.9rem',
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isBusy || (mode === 'offer' && unpaidOffers.length === 0)}
+              className="btn btn-primary"
+              style={{
+                width: '100%',
+                padding: '14px 20px',
+                fontSize: '1.02rem',
+                fontWeight: 800,
+                borderRadius: '14px',
+                gap: '8px',
+                opacity: isBusy || (mode === 'offer' && unpaidOffers.length === 0) ? 0.6 : 1,
+              }}
+            >
+              <span>{isBusy ? 'Generating Payment Reference...' : 'Proceed to Pay via UPI (QR / UPI App)'}</span>
+              <ArrowRight size={18} />
+            </button>
+          </form>
+        )}
+
+        {/* ============================================================ */}
+        {/* STAGE 2: UPI INTENT, QR CODE & UTR PROOF SUBMISSION          */}
+        {/* ============================================================ */}
+        {stage === 'upi_pay' && activeAttempt && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {/* Payment Reference Banner */}
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #064E3B 0%, #065F46 100%)',
+                color: '#FFFFFF',
+                borderRadius: '20px',
+                padding: '22px',
+                boxShadow: 'var(--shadow-md)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <span style={{ fontSize: '0.75rem', color: '#A7F3D0', fontWeight: 700, textTransform: 'uppercase' }}>
+                    {activeAttempt.offerId ? `Offer Payment (${activeAttempt.offerNumber})` : 'Direct Contribution (No Offer)'}
+                  </span>
+                  <div style={{ fontSize: '2rem', fontWeight: 900, fontFamily: 'var(--font-display)', marginTop: '2px' }}>
+                    {formatINRFromPaise(activeAttempt.expectedAmountPaise)}
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: '0.74rem', color: '#A7F3D0' }}>Unique Payment Reference</div>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+                    <code
+                      style={{
+                        background: 'rgba(255,255,255,0.16)',
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        fontSize: '1rem',
+                        fontWeight: 800,
+                        color: '#FEF08A',
+                      }}
+                    >
+                      {activeAttempt.paymentReference}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyRef}
+                      style={{
+                        background: 'rgba(255,255,255,0.15)',
+                        border: 'none',
+                        color: '#FFFFFF',
+                        padding: '6px 8px',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                      }}
+                      title="Copy Payment Reference"
+                    >
+                      {copiedRef ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', marginTop: '4px' }}>
+                    Attempt ID: {activeAttempt.paymentAttemptId}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* UPI Intent (Mobile) & Merchant QR (Desktop/Universal) Card */}
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '22px',
+                padding: 'clamp(18px, 3.5vw, 28px)',
+                border: '1px solid var(--border-light)',
+                boxShadow: 'var(--shadow-sm)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+                  gap: '24px',
+                  alignItems: 'center',
+                }}
+              >
+                {/* Left: QR Code for Desktop / Scanner */}
+                <div
+                  style={{
+                    textAlign: 'center',
+                    background: '#F8FAFC',
+                    padding: '20px',
+                    borderRadius: '18px',
+                    border: '1px solid #E2E8F0',
+                  }}
+                >
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 800, color: '#0F172A', marginBottom: '12px' }}>
+                    <QrCode size={16} color="#059669" />
+                    <span>Scan Merchant QR Code</span>
+                  </div>
+
+                  <div
+                    style={{
+                      background: '#FFFFFF',
+                      padding: '14px',
+                      borderRadius: '14px',
+                      display: 'inline-block',
+                      border: '1px solid #CBD5E1',
+                    }}
+                  >
+                    <QRCodeSVG
+                      value={activeAttempt.upiIntentUri || `upi://pay?pa=${settings.merchantUpiId}`}
+                      size={180}
+                      level="M"
+                    />
+                  </div>
+
+                  <div style={{ marginTop: '12px', fontSize: '0.78rem', color: '#475569' }}>
+                    Prefilled Amount: <strong>{formatINRFromPaise(activeAttempt.expectedAmountPaise)}</strong>
+                  </div>
+                </div>
+
+                {/* Right: Mobile UPI Intent + Merchant Details */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                      SBI Merchant Account
+                    </span>
+                    <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0F172A', marginTop: '2px' }}>
+                      {settings.merchantDisplayName} ({settings.bankBranch})
+                    </div>
+                    <div style={{ fontSize: '0.8rem', color: '#475569' }}>
+                      <Building2 size={13} style={{ display: 'inline', marginRight: '4px' }} />
+                      {settings.bankAccountName} • SBI
+                    </div>
+                  </div>
+
+                  {/* UPI ID Box with Copy */}
+                  <div
+                    style={{
+                      background: '#F0FDF4',
+                      border: '1px solid #BBF7D0',
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ overflow: 'hidden' }}>
+                      <span style={{ fontSize: '0.7rem', color: '#166534', display: 'block', fontWeight: 700 }}>
+                        Merchant UPI ID
+                      </span>
+                      <code style={{ fontSize: '0.88rem', fontWeight: 800, color: '#14532D', wordBreak: 'break-all' }}>
+                        {settings.merchantUpiId}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyUpi}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '7px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid #86EFAC',
+                        background: copiedUpi ? '#16A34A' : '#FFFFFF',
+                        color: copiedUpi ? '#FFFFFF' : '#15803D',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {copiedUpi ? <Check size={14} /> : <Copy size={14} />}
+                      <span>{copiedUpi ? 'Copied' : 'Copy UPI ID'}</span>
+                    </button>
+                  </div>
+
+                  {/* Mobile UPI Intent Button */}
+                  <a
+                    href={activeAttempt.upiIntentUri}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      padding: '14px 18px',
+                      borderRadius: '12px',
+                      background: 'linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)',
+                      color: '#FFFFFF',
+                      fontWeight: 800,
+                      fontSize: '0.96rem',
+                      textDecoration: 'none',
+                      boxShadow: '0 4px 14px rgba(37, 99, 235, 0.28)',
+                    }}
+                  >
+                    <Smartphone size={18} />
+                    <span>Pay via UPI App (GPay / PhonePe / Paytm)</span>
+                  </a>
+
+                  <div
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1px solid #FDE68A',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      fontSize: '0.78rem',
+                      color: '#92400E',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    ⚠️ <strong>Important:</strong> Opening a UPI app does not automatically confirm payment. Your attempt is safely saved under <strong>{activeAttempt.paymentReference}</strong>. Submit your UTR below after paying, or return anytime via <em>Payments &amp; History</em>.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* UTR SUBMISSION FORM */}
+            <form
+              onSubmit={handleSubmitUtr}
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '22px',
+                padding: 'clamp(18px, 3.5vw, 28px)',
+                border: '1.5px solid #BBF7D0',
+                boxShadow: 'var(--shadow-sm)',
+              }}
+            >
+              <div style={{ marginBottom: '16px' }}>
+                <h2 style={{ fontSize: '1.18rem', fontWeight: 800, color: 'var(--brand-900)', margin: '0 0 4px' }}>
+                  Submit Payment Proof / UTR (പേയ്‌മെന്റ് സ്ഥിരീകരണം)
+                </h2>
+                <p style={{ fontSize: '0.84rem', color: '#64748B', margin: 0 }}>
+                  {settings.instructionsMalayalam}
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '14px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    12-Digit UTR / Transaction Reference *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 432198765432"
+                    value={utrInput}
+                    onChange={(e) => setUtrInput(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '11px 12px',
+                      borderRadius: '10px',
+                      border: '1.5px solid #CBD5E1',
+                      fontSize: '0.96rem',
+                      fontWeight: 700,
+                      fontFamily: 'monospace',
+                      textTransform: 'uppercase',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                    Actual Amount Paid (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={actualPaidRupeesInput}
+                    onChange={(e) => setActualPaidRupeesInput(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '11px 12px',
+                      borderRadius: '10px',
+                      border: '1.5px solid #CBD5E1',
+                      fontSize: '0.96rem',
+                      fontWeight: 800,
+                    }}
+                  />
+                </div>
+              </div>
+
+              {claimedDiffPaise !== 0 && (
+                <div
+                  style={{
+                    background: '#FEF3C7',
+                    border: '1px solid #F59E0B',
+                    color: '#92400E',
+                    borderRadius: '10px',
+                    padding: '10px 12px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    marginBottom: '14px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  <ShieldAlert size={16} />
+                  <span>
+                    Actual paid amount differs from expected ({formatINRFromPaise(activeAttempt.expectedAmountPaise)}). This submission will be flagged for <strong>Admin Review Required</strong>.
+                  </span>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '14px', marginBottom: '18px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '5px' }}>
+                    Payer Name in UPI App (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="If paid from another person's account"
+                    value={payerNameInput}
+                    onChange={(e) => setPayerNameInput(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.9rem',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '5px' }}>
+                    Payment Screenshot (Optional)
+                  </label>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px dashed #94A3B8',
+                      background: '#F8FAFC',
+                      cursor: 'pointer',
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      color: '#334155',
+                    }}
+                  >
+                    <Upload size={16} />
+                    <span>{screenshotDataUrl ? 'Screenshot Attached (Change)' : 'Upload Screenshot Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleScreenshotChange}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {screenshotDataUrl && (
+                <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <img
+                    src={screenshotDataUrl}
+                    alt="Payment proof preview"
+                    style={{ width: '72px', height: '72px', objectFit: 'cover', borderRadius: '10px', border: '1px solid #CBD5E1' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScreenshotDataUrl('')}
+                    style={{
+                      fontSize: '0.78rem',
+                      color: '#DC2626',
+                      fontWeight: 700,
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Remove Screenshot
+                  </button>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="btn btn-primary"
+                  style={{ flex: 2, minWidth: '220px', padding: '13px 20px', fontWeight: 800, borderRadius: '12px', gap: '8px' }}
+                >
+                  <FileCheck2 size={18} />
+                  <span>{isBusy ? 'Submitting UTR...' : 'Submit UTR for Verification'}</span>
+                </button>
+
+                <Link
+                  href="/history"
+                  className="btn btn-outline"
+                  style={{ flex: 1, minWidth: '170px', padding: '13px 16px', fontWeight: 700, borderRadius: '12px' }}
+                >
+                  Submit UTR Later
+                </Link>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STAGE 3: PENDING VERIFICATION CONFIRMATION                   */}
+        {/* ============================================================ */}
+        {stage === 'submitted' && activeAttempt && (
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '24px',
+              padding: 'clamp(24px, 4vw, 40px)',
+              border: `2px solid ${activeAttempt.status === 'verified_paid' ? '#86EFAC' : '#FDE68A'}`,
+              boxShadow: 'var(--shadow-md)',
+              textAlign: 'center',
+            }}
+          >
+            <div
+              style={{
+                width: '64px',
+                height: '64px',
+                borderRadius: '50%',
+                background: activeAttempt.status === 'verified_paid' ? '#DCFCE7' : '#FEF3C7',
+                color: activeAttempt.status === 'verified_paid' ? '#15803D' : '#D97706',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 14px',
+              }}
+            >
+              {activeAttempt.status === 'verified_paid' ? <CheckCircle2 size={34} /> : <Clock size={34} />}
+            </div>
+
+            <span
+              className="badge"
+              style={{
+                background: activeAttempt.status === 'verified_paid' ? '#DCFCE7' : '#FEF3C7',
+                color: activeAttempt.status === 'verified_paid' ? '#15803D' : '#92400E',
+                marginBottom: '8px',
+              }}
+            >
+              STATUS: {activeAttempt.status.replace('_', ' ').toUpperCase()}
+            </span>
+
+            <h2 style={{ fontSize: '1.55rem', fontWeight: 900, color: 'var(--brand-900)', margin: '6px 0' }}>
+              {activeAttempt.status === 'verified_paid'
+                ? 'പേയ്‌മെന്റ് വിജയകരമായി സ്ഥിരീകരിച്ചു!'
+                : 'UTR രേഖപ്പെടുത്തി — അഡ്മിൻ പരിശോധനയിലാണ്'}
+            </h2>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', maxWidth: '520px', margin: '0 auto 22px' }}>
+              {activeAttempt.status === 'verified_paid'
+                ? 'Your payment has been verified in the SBI Merchant statement and your official receipt is ready.'
+                : 'Your UTR proof is saved. Once the committee confirms credit in the SBI Merchant Transaction History, your official receipt will appear in Payments & History.'}
+            </p>
+
+            <div
+              style={{
+                background: '#F8FAFC',
+                borderRadius: '16px',
+                padding: '18px',
+                border: '1px solid #E2E8F0',
+                textAlign: 'left',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                marginBottom: '24px',
+                fontSize: '0.9rem',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748B' }}>Payment Reference:</span>
+                <strong style={{ fontFamily: 'monospace' }}>{activeAttempt.paymentReference}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748B' }}>UTR Number:</span>
+                <strong style={{ fontFamily: 'monospace', color: '#0F172A' }}>{activeAttempt.utrNumber}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748B' }}>Expected Amount:</span>
+                <strong>{formatINRFromPaise(activeAttempt.expectedAmountPaise)}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748B' }}>Claimed Paid Amount:</span>
+                <strong style={{ color: '#15803D' }}>
+                  {formatINRFromPaise(activeAttempt.actualPaidPaise || activeAttempt.expectedAmountPaise)}
+                </strong>
+              </div>
+              {activeAttempt.offerNumber && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: '#64748B' }}>Linked Offer:</span>
+                  <strong>{activeAttempt.offerNumber}</strong>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              {activeAttempt.status === 'verified_paid' && activeAttempt.receiptNumber && (
+                <Link
+                  href={`/receipt/${activeAttempt.receiptNumber}`}
+                  className="btn btn-primary"
+                  style={{ padding: '12px 22px', fontWeight: 700 }}
+                >
+                  View Official Receipt
+                </Link>
+              )}
+              <Link href="/history" className="btn btn-primary" style={{ padding: '12px 22px', fontWeight: 700 }}>
+                Go to Payments &amp; History
+              </Link>
+              <Link href="/" className="btn btn-outline" style={{ padding: '12px 20px', fontWeight: 700 }}>
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function PayPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: '60px', textAlign: 'center' }}>Loading Payment Portal...</div>}>
+      <PayWorkflowContent />
+    </Suspense>
+  );
+}

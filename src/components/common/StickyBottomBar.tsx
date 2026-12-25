@@ -2,13 +2,14 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useUserSession } from '@/lib/state/userSession';
 import { formatINR } from '@/lib/calculations/currency';
-import { Heart, Handshake, X, ArrowRight, Sparkles } from 'lucide-react';
+import { Heart, Handshake, X, ArrowRight, Sparkles, QrCode } from 'lucide-react';
 
 export default function StickyBottomBar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { session } = useUserSession();
 
   // Pay Now Modal State
@@ -49,11 +50,12 @@ export default function StickyBottomBar() {
     }
   };
 
-  // Hide sticky bar on /live, /admin, or /receipt
+  // Hide sticky bar on /live, /admin, /offer, /pay, or /receipt
   if (
     pathname?.startsWith('/live') ||
     pathname?.startsWith('/admin') ||
     pathname?.startsWith('/offer') ||
+    pathname?.startsWith('/pay') ||
     pathname?.startsWith('/receipt')
   ) {
     return null;
@@ -65,8 +67,23 @@ export default function StickyBottomBar() {
     setIsPayModalOpen(true);
   };
 
-  const handleProceedToWhatsApp = (e: React.FormEvent) => {
+  const handleProceedToUpi = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanAmount = parseInt(payAmount.replace(/\D/g, ''), 10) || 0;
+    if (cleanAmount <= 0) return;
+
+    const donorName = payName.trim() || session.name || 'Well Wisher';
+    const donorPhone = payPhone.replace(/\D/g, '').slice(-10) || session.phone || '';
+
+    setIsPayModalOpen(false);
+    const params = new URLSearchParams();
+    params.set('amount', String(cleanAmount));
+    if (donorName) params.set('name', donorName);
+    if (donorPhone) params.set('phone', donorPhone);
+    router.push(`/pay?${params.toString()}`);
+  };
+
+  const handleProceedToWhatsApp = () => {
     const cleanAmount = parseInt(payAmount.replace(/\D/g, ''), 10) || 0;
     if (cleanAmount <= 0) return;
 
@@ -243,7 +260,7 @@ export default function StickyBottomBar() {
             </div>
 
             {/* Pay Amount Form */}
-            <form onSubmit={handleProceedToWhatsApp}>
+            <form onSubmit={handleProceedToUpi}>
               {/* Category Selection Tabs (Matching Offer System) */}
               <div style={{ marginBottom: '16px' }}>
                 <label style={{ display: 'block', fontSize: '0.86rem', fontWeight: 800, color: '#0F172A', marginBottom: '8px' }}>
@@ -506,14 +523,14 @@ export default function StickyBottomBar() {
                 </div>
               </div>
 
-              {/* Submit to WhatsApp */}
+              {/* Submit to UPI Payment Page */}
               <button
                 type="submit"
                 style={{
                   width: '100%',
                   padding: '14px 20px',
                   borderRadius: '12px',
-                  background: 'linear-gradient(135deg, #25D366 0%, #16A34A 100%)',
+                  background: 'linear-gradient(135deg, #16A34A 0%, #064E3B 100%)',
                   color: '#FFFFFF',
                   fontWeight: 800,
                   fontSize: '1rem',
@@ -523,11 +540,35 @@ export default function StickyBottomBar() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '8px',
-                  boxShadow: '0 4px 14px rgba(37, 211, 102, 0.35)',
+                  boxShadow: '0 4px 14px rgba(22, 163, 74, 0.3)',
+                  marginBottom: '10px',
                 }}
               >
-                <span>വാട്സാപ്പ് വഴി അടയ്ക്കുക (Pay via WhatsApp)</span>
+                <QrCode size={18} />
+                <span>UPI വഴി അടയ്ക്കുക (Pay via UPI / QR)</span>
                 <ArrowRight size={18} />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleProceedToWhatsApp}
+                style={{
+                  width: '100%',
+                  padding: '10px 16px',
+                  borderRadius: '10px',
+                  background: '#F0FDF4',
+                  color: '#15803D',
+                  fontWeight: 700,
+                  fontSize: '0.86rem',
+                  border: '1px solid #BBF7D0',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                <span>Need Help? Message on WhatsApp</span>
               </button>
             </form>
           </div>

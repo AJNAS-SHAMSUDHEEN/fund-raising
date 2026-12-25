@@ -34,6 +34,9 @@ import {
   Check,
 } from 'lucide-react';
 import { updateCashCollectionInFirebase, updateOfferInFirebase } from '@/lib/firebase/db';
+import { subscribeToUpiPayments } from '@/lib/firebase/payments';
+import { isLocalTestMode, subscribeLocalTestDb } from '@/lib/firebase/localTestStore';
+import { PaymentRecord } from '@/lib/types/payment';
 import { OfferType, ReceivingEntity } from '@/lib/types';
 
 type DatePreset = 'all' | 'today' | 'week' | 'month' | 'custom';
@@ -42,6 +45,7 @@ export default function AdminReportsPage() {
   const { adminUser } = useAdminAuth();
   const [allOffers, setAllOffers] = useState<any[]>([]);
   const [allCash, setAllCash] = useState<any[]>([]);
+  const [allUpiPayments, setAllUpiPayments] = useState<PaymentRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
@@ -157,9 +161,25 @@ export default function AdminReportsPage() {
     }
   };
 
-  // 1. Fetch live data from Firestore
+  // 1. Fetch live data from Firestore (or Local Test Store)
   useEffect(() => {
     setIsLoading(true);
+
+    const unsubUpi = subscribeToUpiPayments((payments) => {
+      setAllUpiPayments(payments || []);
+    });
+
+    if (isLocalTestMode()) {
+      const unsubLocal = subscribeLocalTestDb((state) => {
+        setAllOffers(state.offers || []);
+        setAllCash(state.cashCollections || []);
+        setIsLoading(false);
+      });
+      return () => {
+        unsubUpi();
+        unsubLocal();
+      };
+    }
 
     const unsubOffers = onSnapshot(
       query(collection(db, 'offers'), orderBy('createdAt', 'desc')),
@@ -194,6 +214,7 @@ export default function AdminReportsPage() {
     );
 
     return () => {
+      unsubUpi();
       unsubOffers();
       unsubCash();
     };
@@ -305,9 +326,60 @@ export default function AdminReportsPage() {
       });
     });
 
+    // Map Verified UPI Payments (strictly excluding initiated, pending_verification, rejected, review_required)
+    allUpiPayments
+      .filter((p) => p.status === 'verified_paid')
+      .forEach((p) => {
+        let time = Date.now();
+        let dateStr = p.paymentDate || 'Recent';
+        const dateSource = p.verifiedAt || p.createdAt;
+        if (dateSource) {
+          const d = typeof dateSource === 'string' ? new Date(dateSource) : dateSource?.toDate?.() || new Date();
+          if (!isNaN(d.getTime())) {
+            time = d.getTime();
+            dateStr = d.toLocaleDateString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+          }
+        }
+
+        const verifiedPaise = Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0;
+        const parentOffer = p.offerId ? offerMap.get(p.offerId) : null;
+        const linkedOfferRef = parentOffer
+          ? parentOffer.offerNumber || `OFF-${parentOffer.id.substring(0, 6).toUpperCase()}`
+          : p.offerNumber || p.offerId || undefined;
+
+        list.push({
+          id: p.id,
+          referenceNumber: p.receiptNumber ? `ER-${p.receiptNumber}` : p.paymentReference,
+          date: dateStr,
+          timestamp: time,
+          contributorName: p.contributorName || 'Well Wisher',
+          phone: p.contributorPhone || '',
+          place: p.contributorPlace || (parentOffer?.contributorPlace || ''),
+          hasNoPhone: !p.contributorPhone,
+          receivingEntity: p.receivingEntity || 'unit',
+          receivingEntityName: '',
+          type: 'cash', // Verified UPI collection realized into confirmed fund totals
+          category: p.offerType || 'cash',
+          quantity: 1,
+          collectorOrVenue: `UPI Verified (${p.utrNumber})`,
+          status: 'verified',
+          amountPaise: verifiedPaise,
+          paidPaise: verifiedPaise,
+          remainingPaise: 0,
+          linkedOfferId: p.offerId || undefined,
+          linkedOfferRef,
+        });
+      });
+
     // Sort descending by timestamp
     return list.sort((a, b) => b.timestamp - a.timestamp);
-  }, [allOffers, allCash]);
+  }, [allOffers, allCash, allUpiPayments]);
 
   // 3. Compute date boundaries based on preset or custom
   const dateBoundaries = useMemo<{ start: Date | null; end: Date | null; label: string }>(() => {

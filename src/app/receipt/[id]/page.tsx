@@ -7,6 +7,8 @@ import { doc, getDoc, collection, query, where, getDocs, limit } from 'firebase/
 import { db } from '@/lib/firebase/client';
 import { numberToWordsINR } from '@/lib/calculations/currency';
 import { buildWhatsAppLink, buildStoredPhoneNumber } from '@/lib/utils/phone';
+import { fetchPaymentByIdOrRef } from '@/lib/firebase/payments';
+import { isLocalTestMode, readLocalTestDb } from '@/lib/firebase/localTestStore';
 import CountryCodeSelect from '@/components/common/CountryCodeSelect';
 import {
   Printer,
@@ -33,6 +35,7 @@ export default function ReceiptPage() {
   const rawId = (params?.id as string) || '';
   const cleanDigits = rawId.replace(/\D/g, '');
   const [dbData, setDbData] = useState<any>(null);
+  const [unverifiedPayment, setUnverifiedPayment] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   // Sharing & copy state
@@ -55,6 +58,61 @@ export default function ReceiptPage() {
       const numValue = cleanDigits ? Number(cleanDigits) : null;
 
       try {
+        // 0. Try UPI payments collection (or local sandbox) first
+        const upiPayment = await fetchPaymentByIdOrRef(rawId);
+        if (upiPayment) {
+          if (upiPayment.status !== 'verified_paid') {
+            if (isMounted) {
+              setUnverifiedPayment(upiPayment);
+              setLoading(false);
+            }
+            return;
+          }
+          if (isMounted) {
+            setDbData({
+              ...upiPayment,
+              amountPaise:
+                upiPayment.verifiedAmountPaise ||
+                upiPayment.actualPaidPaise ||
+                upiPayment.expectedAmountPaise,
+              isUpiPayment: true,
+            });
+            setLoading(false);
+          }
+          return;
+        }
+
+        // 0b. If Local Test Mode, check local cashCollections and offers
+        if (isLocalTestMode()) {
+          const localDb = readLocalTestDb();
+          const localCash = localDb.cashCollections.find(
+            (c: any) =>
+              c.id === rawId ||
+              String(c.receiptNumber) === rawId ||
+              (cleanDigits && (String(c.receiptNumber) === cleanDigits || String(c.erNo) === cleanDigits))
+          );
+          if (localCash) {
+            if (isMounted) {
+              setDbData(localCash);
+              setLoading(false);
+            }
+            return;
+          }
+          const localOffer = localDb.offers.find(
+            (o: any) =>
+              o.id === rawId ||
+              o.offerNumber === rawId ||
+              (cleanDigits && String(o.receiptNumber) === cleanDigits)
+          );
+          if (localOffer) {
+            if (isMounted) {
+              setDbData(localOffer);
+              setLoading(false);
+            }
+            return;
+          }
+        }
+
         // 1. Try cashCollections by doc ID (exact match)
         const cashDocRef = doc(db, 'cashCollections', rawId);
         const cashSnap = await getDoc(cashDocRef);
@@ -194,7 +252,11 @@ export default function ReceiptPage() {
   const donorPhone = dbData?.contributorPhone || searchParams.get('phone') || '';
   const donorPlace = dbData?.contributorPlace || searchParams.get('place') || '';
 
-  const rawAmountPaise = dbData?.amountPaise || parseInt(searchParams.get('amount') || '0', 10);
+  const rawAmountPaise =
+    dbData?.verifiedAmountPaise ||
+    dbData?.amountPaise ||
+    dbData?.totalOfferedPaise ||
+    parseInt(searchParams.get('amount') || '0', 10);
   const rawPaidPaise = dbData?.paidPaise || parseInt(searchParams.get('paid') || '0', 10);
   const offerType = dbData?.offerType || searchParams.get('type') || 'cash';
   const quantity = dbData?.quantity || parseInt(searchParams.get('qty') || '1', 10);
@@ -249,7 +311,11 @@ export default function ReceiptPage() {
 
   const purposeParam = searchParams.get('purpose');
   const purposeText = purposeParam
-    || (dbData?.eventName ? `Salafi Masjid Land Acquisition Fund — ${dbData.eventName}`
+    || (dbData?.isUpiPayment
+      ? dbData?.offerNumber
+        ? `Salafi Masjid Land Acquisition Fund — UPI Payment (${dbData.offerNumber})`
+        : 'Salafi Masjid Land Acquisition Fund — Direct UPI Contribution'
+      : dbData?.eventName ? `Salafi Masjid Land Acquisition Fund — ${dbData.eventName}`
       : offerType === 'cent' ? `Salafi Masjid Land Acquisition Fund (${quantity} Cent Sponsorship)`
         : offerType === 'musalla' ? `Salafi Masjid Land Acquisition Fund (${quantity} Musalla Prayer Space)`
           : offerType === 'sqft' ? `Salafi Masjid Land Acquisition Fund (${quantity} Sq Ft Sponsorship)`
@@ -442,6 +508,30 @@ export default function ReceiptPage() {
   const handlePrint = () => {
     window.print();
   };
+
+  if (!loading && unverifiedPayment) {
+    return (
+      <div style={{ padding: '60px 16px', background: '#F1F5F9', minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ maxWidth: '540px', width: '100%', background: '#FFFFFF', borderRadius: '20px', padding: '32px 24px', textAlign: 'center', border: '1.5px solid #FDE68A', boxShadow: '0 10px 30px rgba(0,0,0,0.08)' }}>
+          <AlertCircle size={48} color="#D97706" style={{ margin: '0 auto 12px' }} />
+          <h2 style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0F172A', margin: '0 0 8px' }}>
+            Receipt Not Issued Yet ({unverifiedPayment.status.replace('_', ' ').toUpperCase()})
+          </h2>
+          <p style={{ color: '#475569', fontSize: '0.9rem', lineHeight: 1.5, marginBottom: '20px' }}>
+            Payment Reference <strong>{unverifiedPayment.paymentReference}</strong> has not been confirmed as verified bank credit yet. Official E-Receipts are issued only after Admin verification against SBI Merchant Transaction History.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link href="/history" className="btn btn-primary" style={{ padding: '10px 20px', fontWeight: 700 }}>
+              Go to Payment History
+            </Link>
+            <Link href="/" className="btn btn-outline" style={{ padding: '10px 20px', fontWeight: 700 }}>
+              Back to Home
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ padding: '24px 0 60px', background: '#F1F5F9', minHeight: '90vh' }}>
@@ -785,6 +875,7 @@ export default function ReceiptPage() {
               </div>
               <div style={{ fontSize: '0.78rem', color: '#64748B' }}>
                 Wisdom Islamic Organization Kuppam Unit • Salafi Center Kuppam
+                {dbData?.isUpiPayment && dbData?.utrNumber ? ` • UPI UTR: ${dbData.utrNumber}` : ''}
               </div>
             </div>
           </div>

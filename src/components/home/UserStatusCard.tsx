@@ -5,8 +5,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useUserSession } from '@/lib/state/userSession';
 import { formatINR } from '@/lib/calculations/currency';
-import { Handshake, CheckCircle2, Hourglass, Coins, Receipt, ArrowRight } from 'lucide-react';
+import { Handshake, CheckCircle2, Hourglass, Coins, Receipt, ArrowRight, QrCode, Clock } from 'lucide-react';
 import { fetchUserContributionsFromFirebase } from '@/lib/firebase/db';
+import { fetchUserUpiPayments } from '@/lib/firebase/payments';
 
 const BANNER_IMAGES = [
   { src: '/banner_images/banner1.jpg', alt: 'മരണത്തിലും മുറിയാത്ത നന്മക്കായി — Salafi Masjid Kuppam' },
@@ -110,25 +111,66 @@ export function YourStatusCard() {
   // Dynamic user data from localStorage or real Firebase
   const [offerAmount, setOfferAmount] = useState<number>(0);
   const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [pendingUpiCount, setPendingUpiCount] = useState<number>(0);
 
   useEffect(() => {
     try {
       const rawPhone = (session.phone || '').trim();
 
       if (rawPhone) {
-        // Authoritative live fetch from Firestore with phone variant normalization
-        fetchUserContributionsFromFirebase(rawPhone)
-          .then(({ offers, cashList }) => {
+        // Authoritative live fetch from Firestore + UPI Payments with phone variant normalization
+        Promise.all([
+          fetchUserContributionsFromFirebase(rawPhone),
+          fetchUserUpiPayments(rawPhone),
+        ])
+          .then(([{ offers, cashList }, upiPayments]) => {
             const remoteOfferTotal = (offers || []).reduce(
-              (sum: number, o: any) => sum + (Number(o.totalOfferedPaise) || 0),
+              (sum: number, o: any) =>
+                o.status === 'cancelled' ? sum : sum + (Number(o.totalOfferedPaise) || 0),
               0
             );
-            const remotePaidTotal = (cashList || []).reduce(
-              (sum: number, c: any) => sum + (Number(c.amountPaise) || 0),
+
+            const verifiedCashTotal = (cashList || []).reduce(
+              (sum: number, c: any) =>
+                c.status === 'rejected' ? sum : sum + (Number(c.amountPaise) || 0),
               0
             );
+
+            const verifiedUpiPayments = (upiPayments || []).filter(
+              (p) => p.status === 'verified_paid'
+            );
+            const verifiedUpiTotal = verifiedUpiPayments.reduce(
+              (sum: number, p) =>
+                sum + (Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0),
+              0
+            );
+
+            // Reconcile manual admin edits on offers if offer.paidPaise exceeds recorded cash + UPI rows
+            const offerTrackedDelta = (offers || []).reduce((deltaSum: number, o: any) => {
+              const linkedCash = (cashList || [])
+                .filter((c: any) => c.offerId === o.id || c.offerId === o.offerNumber)
+                .reduce((s: number, c: any) => s + (Number(c.amountPaise) || 0), 0);
+              const linkedUpi = verifiedUpiPayments
+                .filter((p) => p.offerId === o.id || p.offerNumber === o.offerNumber)
+                .reduce(
+                  (s: number, p) =>
+                    s + (Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0),
+                  0
+                );
+              const offerPaid = Number(o.paidPaise) || 0;
+              return deltaSum + Math.max(0, offerPaid - (linkedCash + linkedUpi));
+            }, 0);
+
+            const pendingCount = (upiPayments || []).filter(
+              (p) =>
+                p.status === 'initiated' ||
+                p.status === 'pending_verification' ||
+                p.status === 'review_required'
+            ).length;
+
             setOfferAmount(Math.round(remoteOfferTotal / 100));
-            setPaidAmount(Math.round(remotePaidTotal / 100));
+            setPaidAmount(Math.round((verifiedCashTotal + verifiedUpiTotal + offerTrackedDelta) / 100));
+            setPendingUpiCount(pendingCount);
           })
           .catch((err) => {
             console.warn('Firestore user contribution fetch error:', err);
@@ -136,10 +178,12 @@ export function YourStatusCard() {
       } else {
         setOfferAmount(0);
         setPaidAmount(0);
+        setPendingUpiCount(0);
       }
     } catch (e) {
       setOfferAmount(0);
       setPaidAmount(0);
+      setPendingUpiCount(0);
     }
   }, [session]);
 
@@ -210,7 +254,7 @@ export function YourStatusCard() {
               {isDirectCashOnly ? 'Contribution' : 'Offer Amount'}
             </span>
             <strong style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(0.92rem, 3.2vw, 1.15rem)', color: '#0F172A', fontWeight: 800 }}>
-              {isDirectCashOnly ? 'Direct Cash' : formatINR(offerAmount)}
+              {isDirectCashOnly ? 'Direct Contribution' : formatINR(offerAmount)}
             </strong>
           </div>
         </div>
@@ -240,7 +284,7 @@ export function YourStatusCard() {
           </div>
           <div>
             <span style={{ fontSize: '0.7rem', color: '#64748B', display: 'block', lineHeight: 1.1 }}>
-              {isDirectCashOnly ? 'Total Paid' : 'Paid (Cash)'}
+              {isDirectCashOnly ? 'Verified Paid' : 'Paid Total'}
             </span>
             <strong style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(0.92rem, 3.2vw, 1.15rem)', color: '#16A34A', fontWeight: 800 }}>
               {formatINR(paidAmount)}
@@ -277,7 +321,7 @@ export function YourStatusCard() {
             </div>
             <div>
               <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block', lineHeight: 1.1 }}>
-                {isDirectCashOnly ? 'Cash Contribution Status' : isFullyPaid ? 'Offer Status' : 'Remaining Balance'}
+                {isDirectCashOnly ? 'Contribution Status' : isFullyPaid ? 'Offer Status' : 'Remaining Balance'}
               </span>
               <span style={{ fontSize: '0.7rem', color: isDirectCashOnly ? '#15803D' : isFullyPaid ? '#15803D' : '#94A3B8', fontWeight: 600 }}>
                 {isDirectCashOnly ? 'Verified & Official Receipt Issued' : isFullyPaid ? 'Fully Paid & Completed' : 'ഇനിയും നല്കാൻ ബാക്കിയുള്ള തുക'}
@@ -334,10 +378,8 @@ export function YourStatusCard() {
                   {formatINR(remainingAmount)}
                 </strong>
 
-                <a
-                  href={whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <Link
+                  href="/pay"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -353,13 +395,11 @@ export function YourStatusCard() {
                     whiteSpace: 'nowrap',
                     transition: 'all 0.15s ease',
                   }}
-                  title="Pay now via WhatsApp support"
+                  title="Pay full or partial amount via UPI"
                 >
+                  <QrCode size={13} />
                   <span>Pay Now</span>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981z"/>
-                  </svg>
-                </a>
+                </Link>
               </>
             ) : (
               <Link
@@ -385,6 +425,32 @@ export function YourStatusCard() {
           </div>
         </div>
       </div>
+
+      {pendingUpiCount > 0 && (
+        <Link
+          href="/history"
+          style={{
+            marginTop: '10px',
+            background: 'rgba(255, 255, 255, 0.16)',
+            border: '1px solid rgba(255, 255, 255, 0.3)',
+            borderRadius: '12px',
+            padding: '9px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            color: '#FFFFFF',
+            textDecoration: 'none',
+            fontSize: '0.8rem',
+            fontWeight: 700,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Clock size={14} color="#FDE047" />
+            <span>{pendingUpiCount} UPI Payment{pendingUpiCount > 1 ? 's' : ''} Pending UTR / Admin Verification</span>
+          </span>
+          <span style={{ color: '#FEF08A' }}>View →</span>
+        </Link>
+      )}
     </div>
   );
 }

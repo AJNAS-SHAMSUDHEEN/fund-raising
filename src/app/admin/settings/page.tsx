@@ -1,11 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { INITIAL_CAMPAIGN } from '@/lib/state/mockStore';
 import { formatINRFromPaise } from '@/lib/calculations/currency';
-import { Settings, Save, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { getPaymentSettings, savePaymentSettings } from '@/lib/firebase/payments';
+import { DEFAULT_PAYMENT_SETTINGS } from '@/lib/payments/paymentLogic';
+import { PaymentSettingsConfig } from '@/lib/types/payment';
+import { useAdminAuth } from '@/lib/state/adminAuth';
+import { Settings, Save, ShieldAlert, CheckCircle2, QrCode } from 'lucide-react';
 
 export default function CampaignSettingsPage() {
+  const { adminUser } = useAdminAuth();
   const [targetRupees, setTargetRupees] = useState(INITIAL_CAMPAIGN.targetAmountPaise / 100);
   const [landAreaCent, setLandAreaCent] = useState(INITIAL_CAMPAIGN.landAreaCent);
   const [landAreaSqFt, setLandAreaSqFt] = useState(INITIAL_CAMPAIGN.landAreaSqFt);
@@ -16,10 +21,24 @@ export default function CampaignSettingsPage() {
   const [liveScreenMode, setLiveScreenMode] = useState(INITIAL_CAMPAIGN.liveScreenMode);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const handleSave = (e: React.FormEvent) => {
+  // SBI Merchant UPI Config
+  const [upiConfig, setUpiConfig] = useState<PaymentSettingsConfig>(DEFAULT_PAYMENT_SETTINGS);
+  const [isSavingUpi, setIsSavingUpi] = useState(false);
+
+  useEffect(() => {
+    getPaymentSettings().then(setUpiConfig).catch(() => {});
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    setIsSavingUpi(true);
+    try {
+      await savePaymentSettings(upiConfig, adminUser?.name || 'Committee Super Admin');
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+    } finally {
+      setIsSavingUpi(false);
+    }
   };
 
   return (
@@ -267,15 +286,117 @@ export default function CampaignSettingsPage() {
           </div>
         </div>
 
+        {/* Section 4: SBI Merchant UPI & Bank Settings */}
+        <div style={{
+          background: '#FFFFFF',
+          borderRadius: 'var(--radius-xl)',
+          padding: '24px',
+          border: '1px solid var(--border-light)',
+          marginBottom: '28px',
+          boxShadow: 'var(--shadow-sm)',
+        }}>
+          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-900)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <QrCode size={18} color="#059669" />
+            <span>4. SBI Merchant UPI &amp; Bank Verification Details</span>
+          </h3>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '16px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                Merchant UPI ID
+              </label>
+              <input
+                type="text"
+                value={upiConfig.merchantUpiId}
+                onChange={(e) => setUpiConfig({ ...upiConfig, merchantUpiId: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 700 }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                Merchant Display Name
+              </label>
+              <input
+                type="text"
+                value={upiConfig.merchantDisplayName}
+                onChange={(e) => setUpiConfig({ ...upiConfig, merchantDisplayName: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 700 }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                Bank Account Holder
+              </label>
+              <input
+                type="text"
+                value={upiConfig.bankAccountName}
+                onChange={(e) => setUpiConfig({ ...upiConfig, bankAccountName: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 600 }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                Bank Account Number
+              </label>
+              <input
+                type="text"
+                value={upiConfig.bankAccountNumber}
+                onChange={(e) => setUpiConfig({ ...upiConfig, bankAccountNumber: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 600 }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                IFSC Code
+              </label>
+              <input
+                type="text"
+                value={upiConfig.bankIfsc}
+                onChange={(e) => setUpiConfig({ ...upiConfig, bankIfsc: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 600 }}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+                Branch
+              </label>
+              <input
+                type="text"
+                value={upiConfig.bankBranch}
+                onChange={(e) => setUpiConfig({ ...upiConfig, bankBranch: e.target.value })}
+                style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontWeight: 600 }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '6px' }}>
+              Malayalam UPI Instructions
+            </label>
+            <textarea
+              rows={2}
+              value={upiConfig.instructionsMalayalam}
+              onChange={(e) => setUpiConfig({ ...upiConfig, instructionsMalayalam: e.target.value })}
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-medium)', fontSize: '0.88rem' }}
+            />
+          </div>
+        </div>
+
         {/* Save Button */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
           <button
             type="submit"
+            disabled={isSavingUpi}
             className="btn btn-gold"
             style={{ padding: '14px 28px', fontSize: '1rem', fontWeight: 800, gap: '8px' }}
           >
             <Save size={18} />
-            <span>Save Campaign Settings</span>
+            <span>{isSavingUpi ? 'Saving...' : 'Save Campaign & UPI Settings'}</span>
           </button>
         </div>
       </form>

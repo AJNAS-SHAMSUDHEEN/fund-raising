@@ -98,7 +98,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
     { label: 'Overview', href: '/admin', icon: LayoutDashboard },
     { label: 'Events & Venues', href: '/admin/events', icon: Calendar },
     { label: 'Cash Collection POS', href: '/admin/cash', icon: Coins },
-    { label: 'Cash Verification', href: '/admin/verify', icon: CheckCircle2 },
+    { label: 'Payment & Cash Verify', href: '/admin/verify', icon: CheckCircle2 },
     { label: 'Transactions & Offers', href: '/admin/offers', icon: Receipt },
     { label: 'Financial Reports', href: '/admin/reports', icon: FileText },
     { label: 'Finance Management', href: '/admin/finance', icon: Landmark },

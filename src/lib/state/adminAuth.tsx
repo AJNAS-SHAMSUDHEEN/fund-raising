@@ -20,6 +20,7 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase/client';
+import { isLocalTestMode } from '@/lib/firebase/localTestStore';
 
 export type AdminRole = 'super_admin' | 'volunteer';
 
@@ -45,6 +46,7 @@ interface AdminAuthContextType {
   isLoading: boolean;
   loginWithEmail: (email: string, pass: string) => Promise<{ success: boolean; error?: string }>;
   loginWithVolunteerPin: (phone: string, pin: string) => Promise<{ success: boolean; error?: string }>;
+  loginAsLocalTestAdmin: () => { success: boolean; error?: string };
   logout: () => Promise<void>;
   volunteers: VolunteerStaff[];
   addVolunteer: (name: string, phone: string, pin: string, assignedVenue?: string) => Promise<{ success: boolean; error?: string }>;
@@ -92,6 +94,17 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     // Check volunteer session in localStorage first
     try {
+      if (isLocalTestMode()) {
+        const localAdmin = localStorage.getItem('masjid_local_test_admin_session');
+        if (localAdmin) {
+          const parsed = JSON.parse(localAdmin);
+          if (parsed?.role === 'super_admin') {
+            setAdminUser(parsed);
+            setIsLoading(false);
+            return;
+          }
+        }
+      }
       const volSession = localStorage.getItem('masjid_volunteer_session');
       if (volSession) {
         const parsed = JSON.parse(volSession);
@@ -113,9 +126,10 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
           role: 'super_admin',
         });
       } else {
-        // If no firebase user and no volunteer session
+        // If no firebase user, no volunteer session, and no local test admin session
         const volSession = localStorage.getItem('masjid_volunteer_session');
-        if (!volSession) {
+        const localAdminSession = isLocalTestMode() ? localStorage.getItem('masjid_local_test_admin_session') : null;
+        if (!volSession && !localAdminSession) {
           setAdminUser(null);
         }
       }
@@ -298,10 +312,30 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     return { success: true };
   };
 
-  // 7. Logout
+  // 7. Local Test Sandbox Super Admin Login (STRICTLY Local Test Mode Only)
+  const loginAsLocalTestAdmin = (): { success: boolean; error?: string } => {
+    if (!isLocalTestMode()) {
+      return { success: false, error: 'Local test mode is disabled.' };
+    }
+    const testUser: AdminUser = {
+      uid: 'local-test-super-admin',
+      email: 'sandbox-admin@local.test',
+      name: 'Local Test Super Admin',
+      role: 'super_admin',
+    };
+    setAdminUser(testUser);
+    try {
+      localStorage.removeItem('masjid_volunteer_session');
+      localStorage.setItem('masjid_local_test_admin_session', JSON.stringify(testUser));
+    } catch {}
+    return { success: true };
+  };
+
+  // 8. Logout
   const logout = async () => {
     setIsLoading(true);
     localStorage.removeItem('masjid_volunteer_session');
+    localStorage.removeItem('masjid_local_test_admin_session');
     try {
       await signOut(auth);
     } catch (e) {}
@@ -316,6 +350,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         loginWithEmail,
         loginWithVolunteerPin,
+        loginAsLocalTestAdmin,
         logout,
         volunteers,
         addVolunteer,

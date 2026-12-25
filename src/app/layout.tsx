@@ -4,6 +4,7 @@ import Navbar from '@/components/common/Navbar';
 import StickyBottomBar from '@/components/common/StickyBottomBar';
 import WelcomeModal from '@/components/common/WelcomeModal';
 import PwaRegister from '@/components/common/PwaRegister';
+import LocalTestBanner from '@/components/common/LocalTestBanner';
 import { UserSessionProvider } from '@/lib/state/userSession';
 
 export const viewport: Viewport = {
@@ -65,6 +66,7 @@ export default function RootLayout({
       </head>
       <body style={{ background: '#F8FAFC', minHeight: '100vh' }}>
         <PwaRegister />
+        <LocalTestBanner />
         <UserSessionProvider>
           <WelcomeModal />
           <Navbar />

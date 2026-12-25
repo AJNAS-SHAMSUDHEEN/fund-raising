@@ -12,7 +12,8 @@ import {
   User,
   Landmark,
   ChevronRight,
-  Lock
+  Lock,
+  QrCode
 } from 'lucide-react';
 
 import BrandLogo from './BrandLogo';
@@ -186,6 +187,31 @@ export default function Navbar() {
                     <span>Payments &amp; History</span>
                   </div>
                   <ChevronRight size={16} color="#94A3B8" />
+                </Link>
+
+                {/* 1b. Pay via UPI */}
+                <Link
+                  href="/pay"
+                  onClick={() => setIsMenuOpen(false)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '14px 16px',
+                    borderRadius: '12px',
+                    color: '#14532D',
+                    fontWeight: 700,
+                    fontSize: '0.95rem',
+                    background: '#F0FDF4',
+                    border: '1px solid #BBF7D0',
+                    transition: 'background 0.15s ease',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <QrCode size={18} color="#16A34A" />
+                    <span>Pay via UPI</span>
+                  </div>
+                  <ChevronRight size={16} color="#16A34A" />
                 </Link>
 
                 {/* 2. Offer Now */}

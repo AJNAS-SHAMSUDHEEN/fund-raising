@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useUserSession } from '@/lib/state/userSession';
 import { formatINRFromPaise } from '@/lib/calculations/currency';
 import { fetchUserContributionsFromFirebase } from '@/lib/firebase/db';
+import { fetchUserUpiPayments } from '@/lib/firebase/payments';
+import { PaymentRecord } from '@/lib/types/payment';
 import {
   Handshake,
   Heart,
@@ -19,6 +21,10 @@ import {
   Coins,
   Download,
   ExternalLink,
+  QrCode,
+  AlertTriangle,
+  XCircle,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface UserOfferItem {
@@ -38,52 +44,69 @@ interface UserDonationItem {
   offerType: string;
   quantity: number;
   date: string;
-  method: string;
+  method: 'Cash' | 'UPI';
   eventName?: string;
   collectorName?: string;
   status: string;
   notes?: string;
   offerId?: string;
+  offerNumber?: string;
+  utrNumber?: string;
+  paymentReference?: string;
 }
 
 export default function HistoryPage() {
   const { session } = useUserSession();
-  const [activeTab, setActiveTab] = useState<'donations' | 'offers'>('offers');
+  const [activeTab, setActiveTab] = useState<'donations' | 'offers' | 'pending_upi'>('offers');
 
   const [offers, setOffers] = useState<UserOfferItem[]>([]);
   const [donations, setDonations] = useState<UserDonationItem[]>([]);
+  const [pendingUpiList, setPendingUpiList] = useState<PaymentRecord[]>([]);
 
-  // Read stored offers and donations authoritatively from Firestore
+  // Read stored offers, cash collections, and UPI payments authoritatively
   useEffect(() => {
     const rawPhone = (session.phone || '').trim();
 
     if (rawPhone) {
-      // Live sync from Firestore with normalized phone variants
-      fetchUserContributionsFromFirebase(rawPhone)
-        .then(({ offers: remoteOffers, cashList: remoteCash }) => {
-          if (remoteOffers && remoteOffers.length > 0) {
-            const mapped: UserOfferItem[] = remoteOffers.map((ro: any) => ({
-              id: ro.id,
-              offerType: ro.offerType || 'cash',
-              quantity: ro.quantity || 1,
-              totalOfferedPaise: Number(ro.totalOfferedPaise) || 0,
-              paidPaise: Number(ro.paidPaise) || 0,
-              status: ro.status || (Number(ro.paidPaise) >= Number(ro.totalOfferedPaise) && Number(ro.totalOfferedPaise) > 0 ? 'verified' : Number(ro.paidPaise) > 0 ? 'partial' : 'pledged'),
-              date: ro.createdAt?.toDate ? ro.createdAt.toDate().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
-            }));
-            setOffers(mapped);
-          } else {
-            setOffers([]);
-          }
+      Promise.all([
+        fetchUserContributionsFromFirebase(rawPhone),
+        fetchUserUpiPayments(rawPhone),
+      ])
+        .then(([{ offers: remoteOffers, cashList: remoteCash }, upiPayments]) => {
+          const mappedOffers: UserOfferItem[] = (remoteOffers || []).map((ro: any) => ({
+            id: ro.id,
+            offerType: ro.offerType || 'cash',
+            quantity: ro.quantity || 1,
+            totalOfferedPaise: Number(ro.totalOfferedPaise) || 0,
+            paidPaise: Number(ro.paidPaise) || 0,
+            status:
+              ro.status ||
+              (Number(ro.paidPaise) >= Number(ro.totalOfferedPaise) && Number(ro.totalOfferedPaise) > 0
+                ? 'verified'
+                : Number(ro.paidPaise) > 0
+                ? 'partial'
+                : 'pledged'),
+            date: ro.createdAt?.toDate
+              ? ro.createdAt.toDate().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+              : ro.createdAt
+              ? new Date(ro.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+              : 'Recent',
+          }));
+          setOffers(mappedOffers);
 
-          if (remoteCash && remoteCash.length > 0) {
-            const mappedCash: UserDonationItem[] = remoteCash.map((rc: any) => ({
+          const mappedCash: UserDonationItem[] = (remoteCash || [])
+            .filter((rc: any) => rc.status !== 'rejected')
+            .map((rc: any) => ({
               id: rc.id,
-              receiptNumber: rc.receiptNumber ? String(rc.receiptNumber) : (rc.erNo ? String(rc.erNo) : rc.id),
+              receiptNumber: rc.receiptNumber ? String(rc.receiptNumber) : rc.erNo ? String(rc.erNo) : rc.id,
               amountPaise: Number(rc.amountPaise) || 0,
               offerType: rc.offerType || 'cash',
               quantity: rc.quantity || 1,
-              date: rc.createdAt?.toDate ? rc.createdAt.toDate().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
+              date: rc.createdAt?.toDate
+                ? rc.createdAt.toDate().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                : rc.createdAt
+                ? new Date(rc.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                : 'Recent',
               method: 'Cash',
               eventName: rc.eventName || '',
               collectorName: rc.collectorName || '',
@@ -91,24 +114,51 @@ export default function HistoryPage() {
               notes: rc.notes || '',
               offerId: rc.offerId || '',
             }));
-            setDonations(mappedCash);
 
-            // If user has direct cash contributions but no offers, default to donations tab
-            if ((!remoteOffers || remoteOffers.length === 0) && mappedCash.length > 0) {
-              setActiveTab('donations');
-            }
-          } else {
-            setDonations([]);
+          const verifiedUpi: UserDonationItem[] = (upiPayments || [])
+            .filter((p) => p.status === 'verified_paid')
+            .map((p) => ({
+              id: p.id,
+              receiptNumber: p.receiptNumber ? String(p.receiptNumber) : p.paymentReference,
+              amountPaise: Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0,
+              offerType: p.offerType || 'cash',
+              quantity: 1,
+              date: p.verifiedAt
+                ? new Date(typeof p.verifiedAt === 'string' ? p.verifiedAt : p.verifiedAt?.toDate?.() || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                : p.paymentDate || 'Recent',
+              method: 'UPI',
+              eventName: p.eventName || '',
+              status: 'verified_paid',
+              notes: p.notes || '',
+              offerId: p.offerId || '',
+              offerNumber: p.offerNumber || '',
+              utrNumber: p.utrNumber,
+              paymentReference: p.paymentReference,
+            }));
+
+          const combinedDonations = [...verifiedUpi, ...mappedCash];
+          setDonations(combinedDonations);
+
+          const nonVerifiedUpi = (upiPayments || []).filter((p) => p.status !== 'verified_paid');
+          setPendingUpiList(nonVerifiedUpi);
+
+          // Auto-pick best initial tab based on user's actual records
+          if (mappedOffers.length === 0 && combinedDonations.length > 0) {
+            setActiveTab('donations');
+          } else if (mappedOffers.length === 0 && combinedDonations.length === 0 && nonVerifiedUpi.length > 0) {
+            setActiveTab('pending_upi');
           }
         })
         .catch((err) => {
           console.warn('History fetch error:', err);
           setOffers([]);
           setDonations([]);
+          setPendingUpiList([]);
         });
     } else {
       setOffers([]);
       setDonations([]);
+      setPendingUpiList([]);
     }
   }, [session.phone]);
 
@@ -162,7 +212,7 @@ export default function HistoryPage() {
               cursor: 'pointer',
             }}
           >
-            <span>Direct Cash Donations</span>
+            <span>Verified Payments &amp; Cash</span>
             {donations.length > 0 && (
               <span
                 style={{
@@ -175,6 +225,43 @@ export default function HistoryPage() {
                 }}
               >
                 {donations.length}
+              </span>
+            )}
+          </button>
+
+          {/* Pending / Unsubmitted UPI Tab */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('pending_upi')}
+            style={{
+              padding: '12px 18px',
+              fontSize: '1rem',
+              fontWeight: 700,
+              color: activeTab === 'pending_upi' ? '#B45309' : 'var(--text-muted)',
+              borderBottom: activeTab === 'pending_upi' ? '3px solid #D97706' : '3px solid transparent',
+              marginBottom: '-2px',
+              transition: 'all 0.2s ease',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              background: 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <span>Pending UPI / Proofs</span>
+            {pendingUpiList.length > 0 && (
+              <span
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  borderRadius: '12px',
+                  background: activeTab === 'pending_upi' ? '#FEF3C7' : '#FEF3C7',
+                  color: '#B45309',
+                }}
+              >
+                {pendingUpiList.length}
               </span>
             )}
           </button>
@@ -352,27 +439,49 @@ export default function HistoryPage() {
                         </Link>
 
                         {!isFullyPaid && (
-                          <a
-                            href={`https://wa.me/919947748552?text=${encodeURIComponent(`Assalamu Alaikum, I would like to pay the balance of ₹${balancePaise / 100} for my offer (${item.quantity} ${item.offerType}) to Wisdom Islamic Organization Kuppam Unit (Salafi Masjid Project).`)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{
-                              padding: '8px 14px',
-                              fontSize: '0.82rem',
-                              fontWeight: 700,
-                              borderRadius: '8px',
-                              background: '#DCFCE7',
-                              color: '#15803D',
-                              border: '1px solid #86EFAC',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              textDecoration: 'none',
-                            }}
-                          >
-                            <span>Pay Cash to Committee ({formatINRFromPaise(balancePaise)})</span>
-                            <ChevronRight size={14} />
-                          </a>
+                          <>
+                            <Link
+                              href={`/pay?offerId=${encodeURIComponent(item.id)}`}
+                              style={{
+                                padding: '8px 14px',
+                                fontSize: '0.82rem',
+                                fontWeight: 700,
+                                borderRadius: '8px',
+                                background: '#16A34A',
+                                color: '#FFFFFF',
+                                border: '1px solid #15803D',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              <QrCode size={14} />
+                              <span>Pay via UPI ({formatINRFromPaise(balancePaise)})</span>
+                            </Link>
+
+                            <a
+                              href={`https://wa.me/919947748552?text=${encodeURIComponent(`Assalamu Alaikum, I would like to pay the balance of ₹${balancePaise / 100} for my offer (${item.quantity} ${item.offerType}) to Wisdom Islamic Organization Kuppam Unit (Salafi Masjid Project).`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{
+                                padding: '8px 12px',
+                                fontSize: '0.8rem',
+                                fontWeight: 700,
+                                borderRadius: '8px',
+                                background: '#DCFCE7',
+                                color: '#15803D',
+                                border: '1px solid #86EFAC',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                textDecoration: 'none',
+                              }}
+                            >
+                              <span>Pay Cash</span>
+                              <ChevronRight size={14} />
+                            </a>
+                          </>
                         )}
                       </div>
                     </div>
@@ -423,17 +532,181 @@ export default function HistoryPage() {
                 </div>
               </div>
             )
+          ) : activeTab === 'pending_upi' ? (
+            /* Pending / Initiated / Rejected UPI Payments Tab */
+            pendingUpiList.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {pendingUpiList.map((p) => {
+                  const isInitiated = p.status === 'initiated';
+                  const isReview = p.status === 'review_required';
+                  const isRejected = p.status === 'rejected';
+                  const badgeBg = isInitiated
+                    ? '#DBEAFE'
+                    : isReview
+                    ? '#FEF3C7'
+                    : isRejected
+                    ? '#FEE2E2'
+                    : '#FEF3C7';
+                  const badgeColor = isInitiated
+                    ? '#1D4ED8'
+                    : isReview
+                    ? '#B45309'
+                    : isRejected
+                    ? '#B91C1C'
+                    : '#92400E';
+                  const statusLabel = isInitiated
+                    ? 'Initiated (UTR Needed)'
+                    : isReview
+                    ? 'Under Admin Review'
+                    : isRejected
+                    ? 'Rejected / Failed'
+                    : 'Pending Verification';
+
+                  return (
+                    <div
+                      key={p.id}
+                      style={{
+                        borderRadius: '16px',
+                        border: `1.5px solid ${isRejected ? '#FECACA' : isInitiated ? '#BFDBFE' : '#FDE68A'}`,
+                        background: '#FFFFFF',
+                        padding: '18px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '12px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0F172A' }}>
+                            {p.offerId ? `Offer Payment (${p.offerNumber || p.offerId})` : 'Direct UPI Contribution'}
+                          </div>
+                          <div style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            Ref: <code style={{ fontWeight: 700 }}>{p.paymentReference}</code> • {p.paymentDate}
+                            {p.utrNumber ? ` • UTR: ${p.utrNumber}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '20px',
+                            background: badgeBg,
+                            color: badgeColor,
+                            fontSize: '0.74rem',
+                            fontWeight: 800,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                        >
+                          {isRejected ? <XCircle size={12} /> : isReview ? <ShieldAlert size={12} /> : <Clock size={12} />}
+                          <span>{statusLabel}</span>
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                        <div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748B', display: 'block' }}>
+                            {p.actualPaidPaise ? 'Claimed / Expected Amount' : 'Expected Payment Amount'}
+                          </span>
+                          <strong style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0F172A' }}>
+                            {formatINRFromPaise(p.actualPaidPaise || p.expectedAmountPaise)}
+                          </strong>
+                          {p.actualPaidPaise && p.actualPaidPaise !== p.expectedAmountPaise && (
+                            <span style={{ fontSize: '0.75rem', color: '#B45309', marginLeft: '8px' }}>
+                              (Expected: {formatINRFromPaise(p.expectedAmountPaise)})
+                            </span>
+                          )}
+                        </div>
+
+                        {(isInitiated || isReview) && (
+                          <Link
+                            href={`/pay?attemptId=${encodeURIComponent(p.id)}`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '9px 16px',
+                              borderRadius: '10px',
+                              background: isInitiated ? '#2563EB' : '#D97706',
+                              color: '#FFFFFF',
+                              fontSize: '0.84rem',
+                              fontWeight: 700,
+                              textDecoration: 'none',
+                            }}
+                          >
+                            <QrCode size={15} />
+                            <span>{isInitiated ? 'Submit UTR / Complete Proof' : 'Update UTR Proof'}</span>
+                          </Link>
+                        )}
+
+                        {isRejected && (
+                          <Link
+                            href={p.offerId ? `/pay?offerId=${encodeURIComponent(p.offerId)}` : '/pay'}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '9px 16px',
+                              borderRadius: '10px',
+                              background: '#0F172A',
+                              color: '#FFFFFF',
+                              fontSize: '0.84rem',
+                              fontWeight: 700,
+                              textDecoration: 'none',
+                            }}
+                          >
+                            <span>Try New Payment</span>
+                          </Link>
+                        )}
+                      </div>
+
+                      {p.rejectionReason && (
+                        <div style={{ background: '#FEF2F2', color: '#991B1B', padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 600 }}>
+                          Reason: {p.rejectionReason}
+                        </div>
+                      )}
+                      {p.reviewNotes && isReview && (
+                        <div style={{ background: '#FFFBEB', color: '#92400E', padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 600 }}>
+                          Review Note: {p.reviewNotes}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '40px 20px' }}>
+                <CheckCircle2 size={40} color="#16A34A" style={{ margin: '0 auto 12px' }} />
+                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--brand-900)', marginBottom: '6px' }}>
+                  No Pending UPI Submissions
+                </h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', marginBottom: '20px' }}>
+                  Any UPI payments you initiate or submit for verification will appear here until confirmed by the committee.
+                </p>
+                <Link href="/pay" className="btn btn-primary" style={{ padding: '10px 22px', fontWeight: 700, borderRadius: '12px' }}>
+                  Pay Now via UPI
+                </Link>
+              </div>
+            )
           ) : (
-            /* Donations Tab View (Direct Cash Contributions) */
+            /* Donations Tab View (Verified Cash & Verified UPI Contributions) */
             donations.length > 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 {donations.map((item) => {
                   const receiptTarget = item.receiptNumber || item.id;
-                  const isOfferPayment = Boolean(item.offerId && item.offerType !== 'cash');
-                  const itemTitle = isOfferPayment
-                    ? `${item.quantity} ${item.offerType.toUpperCase()} Pledged Offer Payment`
+                  const isUpi = item.method === 'UPI';
+                  const isOfferPayment = Boolean(item.offerId && (item.offerType !== 'cash' || isUpi));
+                  const itemTitle = item.offerId
+                    ? `${isUpi ? 'UPI Payment' : 'Cash Payment'} (${item.offerNumber || `${item.quantity} ${item.offerType.toUpperCase()} Offer`})`
+                    : isUpi
+                    ? 'Direct UPI Contribution'
                     : 'Direct Cash Contribution';
-                  const receiptUrl = `/receipt/${receiptTarget}?donor=${encodeURIComponent(session.name || 'Contributor')}&phone=${encodeURIComponent(session.phone || '')}&amount=${item.amountPaise}&type=${item.offerType}&qty=${item.quantity}&status=verified&purpose=${encodeURIComponent('Salafi Masjid Land Acquisition Fund — Direct Cash Contribution')}`;
+                  const purposeLabel = isUpi
+                    ? item.offerId
+                      ? `Salafi Masjid Land Acquisition Fund — UPI Offer Payment (${item.offerNumber || ''})`
+                      : 'Salafi Masjid Land Acquisition Fund — Direct UPI Contribution'
+                    : 'Salafi Masjid Land Acquisition Fund — Direct Cash Contribution';
+                  const receiptUrl = `/receipt/${receiptTarget}?donor=${encodeURIComponent(session.name || 'Contributor')}&phone=${encodeURIComponent(session.phone || '')}&amount=${item.amountPaise}&type=${item.offerType}&qty=${item.quantity}&status=verified&purpose=${encodeURIComponent(purposeLabel)}`;
 
                   return (
                     <div
@@ -482,6 +755,7 @@ export default function HistoryPage() {
                             </div>
                             <div style={{ fontSize: '0.78rem', color: '#166534' }}>
                               Receipt No: <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>ER-{item.receiptNumber.replace(/^ER-?/i, '')}</span> • {item.date}
+                              {item.utrNumber ? ` • UTR: ${item.utrNumber}` : ''}
                             </div>
                           </div>
                         </div>
@@ -509,13 +783,13 @@ export default function HistoryPage() {
                             style={{
                               padding: '4px 10px',
                               borderRadius: '20px',
-                              background: '#E2E8F0',
-                              color: '#334155',
+                              background: item.method === 'UPI' ? '#DBEAFE' : '#E2E8F0',
+                              color: item.method === 'UPI' ? '#1D4ED8' : '#334155',
                               fontSize: '0.72rem',
                               fontWeight: 700,
                             }}
                           >
-                            Cash
+                            {item.method}
                           </span>
 
                           {item.eventName && (

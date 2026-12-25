@@ -3,11 +3,17 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAdminAuth } from '@/lib/state/adminAuth';
-import { ShieldCheck, Lock, Smartphone, KeyRound, AlertCircle, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { isLocalTestMode } from '@/lib/firebase/localTestStore';
+import { ShieldCheck, Lock, Smartphone, KeyRound, AlertCircle, ArrowRight, CheckCircle2, FlaskConical } from 'lucide-react';
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const { loginWithEmail, loginWithVolunteerPin, adminUser } = useAdminAuth();
+  const { loginWithEmail, loginWithVolunteerPin, loginAsLocalTestAdmin, adminUser } = useAdminAuth();
+  const [localTestActive, setLocalTestActive] = useState(false);
+
+  React.useEffect(() => {
+    setLocalTestActive(isLocalTestMode());
+  }, []);
 
   const [activeTab, setActiveTab] = useState<'super_admin' | 'volunteer'>('super_admin');
 
@@ -288,6 +294,36 @@ export default function AdminLoginPage() {
               }}>
                 🔒 Authenticated securely via Firebase Auth
               </div>
+
+              {localTestActive && (
+                <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px dashed #CBD5E1' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = loginAsLocalTestAdmin();
+                      if (res.success) router.push('/admin/verify');
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      borderRadius: '12px',
+                      background: 'linear-gradient(135deg, #312E81 0%, #4338CA 100%)',
+                      color: '#FFFFFF',
+                      fontWeight: 800,
+                      fontSize: '0.88rem',
+                      border: 'none',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <FlaskConical size={16} color="#FDE047" />
+                    <span>Enter Local Test Super Admin (Sandbox)</span>
+                  </button>
+                </div>
+              )}
             </form>
           )}
 

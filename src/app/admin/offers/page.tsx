@@ -4,6 +4,8 @@ import { useState, useEffect } from 'react';
 import { collection, query, orderBy, onSnapshot, doc, setDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase/client';
 import { updateOfferInFirebase, deleteOfferFromFirebase, updateCashCollectionInFirebase } from '@/lib/firebase/db';
+import { subscribeToUpiPayments } from '@/lib/firebase/payments';
+import { isLocalTestMode, subscribeLocalTestDb } from '@/lib/firebase/localTestStore';
 import { useAdminAuth } from '@/lib/state/adminAuth';
 import { formatDisplayPhone, buildWhatsAppLink } from '@/lib/utils/phone';
 import { OfferType, PaymentMethod, OfferStatus, ReceivingEntity } from '@/lib/types';
@@ -144,15 +146,113 @@ export default function OffersLedgerPage() {
   useEffect(() => {
     let offersList: MockTransaction[] = [];
     let cashList: MockTransaction[] = [];
+    let upiList: MockTransaction[] = [];
 
     const mergeAndSet = () => {
-      const combined = [...offersList, ...cashList].sort((a, b) => {
+      const combined = [...offersList, ...cashList, ...upiList].sort((a, b) => {
         const timeA = a.rawTimestamp || 0;
         const timeB = b.rawTimestamp || 0;
         return timeB - timeA;
       });
       setTransactions(combined);
     };
+
+    const unsubUpi = subscribeToUpiPayments((payments) => {
+      upiList = payments
+        .filter((p) => p.status === 'verified_paid' && !p.offerId)
+        .map((p) => {
+          const amount = Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0;
+          const rawTimestamp = p.verifiedAt
+            ? new Date(typeof p.verifiedAt === 'string' ? p.verifiedAt : p.verifiedAt?.toDate?.() || Date.now()).getTime()
+            : Date.now();
+          const recNum = p.receiptNumber || p.paymentReference;
+          return {
+            id: p.id,
+            orderNumber: `ER-${recNum}`,
+            contributorName: p.contributorName || 'Well Wisher',
+            phone: p.contributorPhone || '',
+            place: p.contributorPlace || '',
+            offerType: (p.offerType as OfferType) || 'cash',
+            quantity: 1,
+            amountPaise: amount,
+            paidPaise: amount,
+            channel: 'ONLINE' as PaymentMethod,
+            status: 'verified' as OfferStatus,
+            eventName: p.eventName || 'General Campaign',
+            eventId: p.eventId || 'general',
+            receivingEntity: p.receivingEntity || 'unit',
+            receivingEntityName: '',
+            rawTimestamp,
+            isDirectCash: true,
+            date: p.paymentDate || 'Recent',
+          };
+        });
+      mergeAndSet();
+    });
+
+    if (isLocalTestMode()) {
+      const unsubLocal = subscribeLocalTestDb((state) => {
+        offersList = (state.offers || []).map((d: any) => {
+          const total = Number(d.totalOfferedPaise) || 0;
+          const paid = Number(d.paidPaise) || 0;
+          let computedStatus: OfferStatus = d.status || 'pledged';
+          if (computedStatus !== 'cancelled') {
+            if (paid >= total && total > 0) computedStatus = 'verified';
+            else if (paid > 0 && paid < total) computedStatus = 'partial';
+            else computedStatus = 'pledged';
+          }
+          return {
+            id: d.id,
+            orderNumber: d.offerNumber || d.id.slice(0, 8),
+            contributorName: d.contributorName || 'Well Wisher',
+            phone: d.contributorPhone || '',
+            place: d.contributorPlace || '',
+            offerType: d.offerType || 'cash',
+            quantity: d.quantity || 1,
+            amountPaise: total,
+            paidPaise: paid,
+            channel: 'ONLINE' as PaymentMethod,
+            status: computedStatus,
+            eventName: d.eventName || 'General Campaign',
+            eventId: d.eventId || 'general',
+            receivingEntity: d.receivingEntity || 'unit',
+            receivingEntityName: d.receivingEntityName || '',
+            rawTimestamp: d.createdAt ? new Date(d.createdAt).getTime() : Date.now(),
+            isDirectCash: false,
+            date: d.createdAt ? new Date(d.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recent',
+          };
+        });
+
+        cashList = (state.cashCollections || [])
+          .filter((d: any) => !d.offerId || d.offerId.startsWith('mock-'))
+          .map((d: any) => ({
+            id: d.id,
+            orderNumber: `ER-${d.receiptNumber || d.erNo || d.id}`,
+            contributorName: d.contributorName || 'Well Wisher',
+            phone: d.contributorPhone || '',
+            place: d.contributorPlace || '',
+            offerType: d.offerType || 'cash',
+            quantity: d.quantity || 1,
+            amountPaise: Number(d.amountPaise) || 0,
+            paidPaise: Number(d.amountPaise) || 0,
+            channel: 'CASH' as PaymentMethod,
+            status: 'verified' as OfferStatus,
+            eventName: d.eventName || 'General Campaign',
+            eventId: d.eventId || 'general',
+            receivingEntity: d.receivingEntity || 'unit',
+            receivingEntityName: d.receivingEntityName || '',
+            rawTimestamp: d.createdAt ? new Date(d.createdAt).getTime() : Date.now(),
+            isDirectCash: true,
+            date: d.date || 'Recent',
+          }));
+        mergeAndSet();
+      });
+
+      return () => {
+        unsubUpi();
+        unsubLocal();
+      };
+    }
 
     let unsubOffers: () => void = () => {};
     let unsubCash: () => void = () => {};
@@ -260,6 +360,7 @@ export default function OffersLedgerPage() {
     }
 
     return () => {
+      unsubUpi();
       unsubOffers();
       unsubCash();
     };

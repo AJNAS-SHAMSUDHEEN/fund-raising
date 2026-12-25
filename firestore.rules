@@ -2,116 +2,677 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper function: Validate minimum 8-digit international / national phone number
-    function isValidPhone(phone) {
-      return phone is string && phone.size() >= 8;
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Auth Model:
+    //   - Super Admins: Firebase Auth (`request.auth != null`)
+    //   - Volunteers: PIN lookup in `volunteers` (`request.auth == null`), read-only in UI
+    //   - Public Donors: Unauthenticated (`request.auth == null`)
+    //
+    // Collections:
+    //   1. campaignAggregates/{docId} (doc 'main')
+    //      - targetAmountPaise, totalOfferedPaise, totalVerifiedPaise, totalOnlinePaise,
+    //        totalCashPaise, offerCount, verifiedCount, centCount, sqFtCount, musallaCount,
+    //        lastReceiptNumber (numbers >= 0), updatedAt (timestamp)
+    //   2. offers/{offerId}
+    //      - offerNumber, contributorName, contributorPhone, contributorPlace, offerType,
+    //        quantity (> 0), totalOfferedPaise (> 0), unitRatePaise, commitmentType,
+    //        commitmentMonths, allowPublicDisplay, eventId, eventName, receivingEntity,
+    //        receivingEntityName, paidPaise (>= 0), status, hasNoPhone, createdAt (immutable),
+    //        updatedAt, lastEditedAt, lastEditedBy
+    //   3. cashCollections/{cashId}
+    //      - receiptNumber, erNo, contributorName, contributorPhone, contributorPlace,
+    //        hasNoPhone, receivingEntity, receivingEntityName, offerType, quantity,
+    //        amountPaise (> 0), collectorName, collectorUid, contributorId, eventId,
+    //        eventName, offerId, notes, status, rejectionReason, verifiedByUid,
+    //        verifiedByName, verifiedAt, rejectedAt, lastEditedAt, lastEditedBy,
+    //        createdAt, updatedAt
+    //   4. events/{eventId}
+    //      - name, location, totalOfferedPaise, totalVerifiedPaise, verifiedPaise,
+    //        totalPaise, offerCount, verifiedCount, isActive, createdAt, updatedAt
+    //   5. announcements/{announcementId}
+    //      - displayName, offerType, quantity, amountPaise, timestamp, isHighlighted,
+    //        message, title, isActive, createdAt, updatedAt
+    //   6. volunteers/{volunteerId}
+    //      - id, name, phone, pin, assignedVenue, createdAt, updatedAt
+    //   7. settings/{docId} (doc 'paymentConfig')
+    //      - merchantUpiId, merchantDisplayName, bankAccountName, bankAccountNumber,
+    //        bankIfsc, bankBranch, isUpiEnabled, instructionsMalayalam, updatedBy, updatedAt
+    //   8. payments/{paymentId}
+    //      - paymentAttemptId, paymentReference, status, paymentType, paymentMethod,
+    //        currency, expectedAmountPaise (> 0), actualPaidPaise, verifiedAmountPaise,
+    //        amountDifferencePaise, offerId, offerNumber, offerTitle, offerType,
+    //        offerTotalPaise, contributorName, contributorPhone, contributorPlace,
+    //        payerName, utrNumber, screenshotUrl, merchantUpiId, merchantDisplayName,
+    //        upiIntentUri, eventId, eventName, receivingEntity, receiptNumber, erNo,
+    //        paymentDate, submittedAt, verifiedAt, verifiedBy, rejectedAt, rejectedBy,
+    //        rejectionReason, failureType, reviewNotes, amountMismatchAcknowledged,
+    //        notes, createdAt (immutable), updatedAt
+    //   9. utrRegistry/{utr}
+    //      - utrNumber, paymentId, paymentReference, status, amountPaise (> 0),
+    //        contributorPhone, updatedAt
+    //  10. kuppamHandlers/{handlerId}
+    //      - name, phone, role, notes, isActive, createdAt, updatedAt
+    //  11. financeRecords/{recordId}
+    //      - recordNumber, type, amountPaise (> 0), sourceType, sourceHandlerId,
+    //        sourceHandlerName, targetHandlerId, targetHandlerName, title, category,
+    //        recipient, date, notes, status, cancellationReason, cancelledByUid,
+    //        cancelledByName, cancelledAt, createdByUid, createdByName, createdAt,
+    //        updatedByUid, updatedByName, updatedAt
+    //  12. financeAccounts/{accountId} & financeTransactions/{transactionId} (Legacy)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
     }
 
+    // Validate minimum 8-digit international / national phone number with upper bound
+    function isValidPhone(phone) {
+      return phone is string && phone.size() >= 8 && phone.size() <= 20;
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             (data[field] is number &&
+              data[field] >= minVal &&
+              data[field] <= maxVal);
+    }
+
+    function isNullableNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is number &&
+              data[field] >= minVal &&
+              data[field] <= maxVal);
+    }
+
+    function isNullableBool(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
+    }
+
+    function isNullableTimestamp(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is timestamp;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCampaignAggregate(data) {
+      return hasOnlyAllowedFields(data, [
+               'targetAmountPaise', 'totalOfferedPaise', 'totalVerifiedPaise',
+               'totalOnlinePaise', 'totalCashPaise', 'offerCount', 'verifiedCount',
+               'centCount', 'sqFtCount', 'musallaCount', 'lastReceiptNumber', 'updatedAt'
+             ])
+          && isOptionalNumber(data, 'targetAmountPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalOfferedPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalVerifiedPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalOnlinePaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalCashPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'offerCount', 0, 10000000)
+          && isOptionalNumber(data, 'verifiedCount', 0, 10000000)
+          && isOptionalNumber(data, 'centCount', 0, 1000000)
+          && isOptionalNumber(data, 'sqFtCount', 0, 10000000)
+          && isOptionalNumber(data, 'musallaCount', 0, 10000000)
+          && isOptionalNumber(data, 'lastReceiptNumber', 0, 100000000)
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidOffer(data) {
+      return hasOnlyAllowedFields(data, [
+               'offerNumber', 'contributorName', 'contributorPhone', 'contributorPlace',
+               'offerType', 'quantity', 'totalOfferedPaise', 'unitRatePaise',
+               'commitmentType', 'commitmentMonths', 'allowPublicDisplay',
+               'eventId', 'eventName', 'receivingEntity', 'receivingEntityName',
+               'paidPaise', 'status', 'hasNoPhone', 'createdAt', 'updatedAt',
+               'lastEditedAt', 'lastEditedBy'
+             ])
+          && data.contributorName is string
+          && data.contributorName.size() > 0
+          && data.contributorName.size() <= 120
+          && isValidPhone(data.contributorPhone)
+          && data.totalOfferedPaise is number
+          && data.totalOfferedPaise > 0
+          && data.totalOfferedPaise <= 10000000000
+          && isOptionalNumber(data, 'paidPaise', 0, 10000000000)
+          && data.offerType in ['cash', 'cent', 'sqft', 'musalla', 'percentage', 'custom']
+          && data.quantity is number
+          && data.quantity > 0
+          && data.quantity <= 1000000
+          && data.status in ['pledged', 'partial', 'completed', 'cancelled', 'verified', 'pending', 'failed', 'refunded']
+          && isOptionalString(data, 'offerNumber', 1, 60)
+          && isOptionalString(data, 'contributorPlace', 0, 120)
+          && isOptionalNumber(data, 'unitRatePaise', 0, 10000000000)
+          && (!('commitmentType' in data) || data.commitmentType in ['one_time', 'installments'])
+          && isOptionalNumber(data, 'commitmentMonths', 1, 120)
+          && isNullableBool(data, 'allowPublicDisplay')
+          && isNullableBool(data, 'hasNoPhone')
+          && isOptionalString(data, 'eventId', 0, 100)
+          && isOptionalString(data, 'eventName', 0, 200)
+          && (!('receivingEntity' in data) || data.receivingEntity in ['unit', 'district', 'external'])
+          && isOptionalString(data, 'receivingEntityName', 0, 120)
+          && isOptionalString(data, 'lastEditedBy', 0, 120)
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt')
+          && isNullableTimestamp(data, 'lastEditedAt');
+    }
+
+    function isValidCashCollection(data) {
+      return hasOnlyAllowedFields(data, [
+               'receiptNumber', 'erNo', 'contributorName', 'contributorPhone',
+               'contributorPlace', 'hasNoPhone', 'receivingEntity', 'receivingEntityName',
+               'offerType', 'quantity', 'amountPaise', 'collectorName', 'collectorUid',
+               'contributorId', 'eventId', 'eventName', 'offerId', 'notes', 'status',
+               'rejectionReason', 'verifiedByUid', 'verifiedByName', 'verifiedAt',
+               'rejectedAt', 'lastEditedAt', 'lastEditedBy', 'createdAt', 'updatedAt'
+             ])
+          && data.amountPaise is number
+          && data.amountPaise > 0
+          && data.amountPaise <= 10000000000
+          && (
+               isValidPhone(data.contributorPhone)
+               || data.hasNoPhone == true
+             )
+          && data.status in ['pending_verification', 'verified', 'rejected', 'adjusted']
+          && isOptionalString(data, 'receiptNumber', 1, 40)
+          && isOptionalNumber(data, 'erNo', 0, 100000000)
+          && isOptionalString(data, 'contributorName', 0, 120)
+          && isOptionalString(data, 'contributorPlace', 0, 120)
+          && isNullableBool(data, 'hasNoPhone')
+          && (!('receivingEntity' in data) || data.receivingEntity in ['unit', 'district', 'external'])
+          && isOptionalString(data, 'receivingEntityName', 0, 120)
+          && (!('offerType' in data) || data.offerType in ['cash', 'cent', 'sqft', 'musalla', 'percentage', 'custom'])
+          && isOptionalNumber(data, 'quantity', 0, 1000000)
+          && isOptionalString(data, 'collectorName', 0, 120)
+          && isOptionalString(data, 'collectorUid', 0, 128)
+          && isOptionalString(data, 'contributorId', 0, 128)
+          && isOptionalString(data, 'eventId', 0, 100)
+          && isOptionalString(data, 'eventName', 0, 200)
+          && isOptionalString(data, 'offerId', 0, 120)
+          && isOptionalString(data, 'notes', 0, 1000)
+          && isOptionalString(data, 'rejectionReason', 0, 500)
+          && isOptionalString(data, 'verifiedByUid', 0, 128)
+          && isOptionalString(data, 'verifiedByName', 0, 120)
+          && isOptionalString(data, 'lastEditedBy', 0, 120)
+          && isNullableTimestamp(data, 'verifiedAt')
+          && isNullableTimestamp(data, 'rejectedAt')
+          && isNullableTimestamp(data, 'lastEditedAt')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidEvent(data) {
+      return hasOnlyAllowedFields(data, [
+               'name', 'location', 'totalOfferedPaise', 'totalVerifiedPaise',
+               'verifiedPaise', 'totalPaise', 'offerCount', 'verifiedCount',
+               'isActive', 'createdAt', 'updatedAt'
+             ])
+          && data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 200
+          && isOptionalString(data, 'location', 0, 200)
+          && isOptionalNumber(data, 'totalOfferedPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalVerifiedPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'verifiedPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'totalPaise', 0, 100000000000)
+          && isOptionalNumber(data, 'offerCount', 0, 10000000)
+          && isOptionalNumber(data, 'verifiedCount', 0, 10000000)
+          && isNullableBool(data, 'isActive')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidAnnouncement(data) {
+      return hasOnlyAllowedFields(data, [
+               'displayName', 'offerType', 'quantity', 'amountPaise', 'timestamp',
+               'isHighlighted', 'title', 'message', 'isActive', 'createdAt', 'updatedAt'
+             ])
+          && isOptionalString(data, 'displayName', 0, 120)
+          && isOptionalString(data, 'offerType', 0, 40)
+          && isOptionalNumber(data, 'quantity', 0, 1000000)
+          && isOptionalNumber(data, 'amountPaise', 0, 10000000000)
+          && isOptionalString(data, 'timestamp', 0, 60)
+          && isNullableBool(data, 'isHighlighted')
+          && isOptionalString(data, 'title', 0, 200)
+          && isOptionalString(data, 'message', 0, 1000)
+          && isNullableBool(data, 'isActive')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidVolunteer(data) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'name', 'phone', 'pin', 'assignedVenue', 'createdAt', 'updatedAt'
+             ])
+          && data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 100
+          && isValidPhone(data.phone)
+          && data.pin is string
+          && data.pin.size() >= 4
+          && data.pin.size() <= 20
+          && isOptionalString(data, 'id', 1, 100)
+          && isOptionalString(data, 'assignedVenue', 0, 120)
+          && (!('createdAt' in data) || data.createdAt is string || data.createdAt is timestamp)
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidSettingsDoc(data) {
+      return hasOnlyAllowedFields(data, [
+               'merchantUpiId', 'merchantDisplayName', 'bankAccountName',
+               'bankAccountNumber', 'bankIfsc', 'bankBranch', 'isUpiEnabled',
+               'instructionsMalayalam', 'updatedBy', 'updatedAt'
+             ])
+          && isOptionalString(data, 'merchantUpiId', 0, 120)
+          && isOptionalString(data, 'merchantDisplayName', 0, 120)
+          && isOptionalString(data, 'bankAccountName', 0, 120)
+          && isOptionalString(data, 'bankAccountNumber', 0, 40)
+          && isOptionalString(data, 'bankIfsc', 0, 20)
+          && isOptionalString(data, 'bankBranch', 0, 120)
+          && isNullableBool(data, 'isUpiEnabled')
+          && isOptionalString(data, 'instructionsMalayalam', 0, 2000)
+          && isOptionalString(data, 'updatedBy', 0, 120)
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidPayment(data) {
+      return hasOnlyAllowedFields(data, [
+               'paymentAttemptId', 'paymentReference', 'status', 'paymentType',
+               'paymentMethod', 'currency', 'expectedAmountPaise', 'actualPaidPaise',
+               'verifiedAmountPaise', 'amountDifferencePaise', 'offerId', 'offerNumber',
+               'offerTitle', 'offerType', 'offerTotalPaise', 'contributorName',
+               'contributorPhone', 'contributorPlace', 'payerName', 'utrNumber',
+               'screenshotUrl', 'merchantUpiId', 'merchantDisplayName', 'upiIntentUri',
+               'eventId', 'eventName', 'receivingEntity', 'receiptNumber', 'erNo',
+               'paymentDate', 'submittedAt', 'verifiedAt', 'verifiedBy', 'rejectedAt',
+               'rejectedBy', 'rejectionReason', 'failureType', 'reviewNotes',
+               'amountMismatchAcknowledged', 'notes', 'createdAt', 'updatedAt'
+             ])
+          && data.paymentAttemptId is string
+          && data.paymentAttemptId.size() >= 6
+          && data.paymentAttemptId.size() <= 60
+          && data.paymentReference is string
+          && data.paymentReference.size() >= 6
+          && data.paymentReference.size() <= 40
+          && data.status in ['initiated', 'pending_verification', 'verified_paid', 'rejected', 'review_required']
+          && data.paymentType in ['offer_full', 'offer_partial', 'direct']
+          && data.paymentMethod == 'UPI'
+          && data.currency == 'INR'
+          && data.expectedAmountPaise is number
+          && data.expectedAmountPaise > 0
+          && data.expectedAmountPaise <= 10000000000
+          && isNullableNumber(data, 'actualPaidPaise', 0, 10000000000)
+          && isNullableNumber(data, 'verifiedAmountPaise', 0, 10000000000)
+          && isNullableNumber(data, 'amountDifferencePaise', -10000000000, 10000000000)
+          && isNullableString(data, 'offerId', 0, 120)
+          && isNullableString(data, 'offerNumber', 0, 60)
+          && isNullableString(data, 'offerTitle', 0, 200)
+          && isNullableString(data, 'offerType', 0, 40)
+          && isNullableNumber(data, 'offerTotalPaise', 0, 10000000000)
+          && data.contributorName is string
+          && data.contributorName.size() > 0
+          && data.contributorName.size() <= 120
+          && isValidPhone(data.contributorPhone)
+          && isNullableString(data, 'contributorPlace', 0, 120)
+          && isNullableString(data, 'payerName', 0, 120)
+          && isNullableString(data, 'utrNumber', 0, 40)
+          && isNullableString(data, 'screenshotUrl', 0, 700000)
+          && isNullableString(data, 'merchantUpiId', 0, 120)
+          && isNullableString(data, 'merchantDisplayName', 0, 120)
+          && isNullableString(data, 'upiIntentUri', 0, 1000)
+          && isNullableString(data, 'eventId', 0, 100)
+          && isNullableString(data, 'eventName', 0, 200)
+          && (!('receivingEntity' in data) || data.receivingEntity == null || data.receivingEntity in ['unit', 'district', 'external'])
+          && isNullableString(data, 'receiptNumber', 0, 40)
+          && isNullableNumber(data, 'erNo', 0, 100000000)
+          && isNullableString(data, 'paymentDate', 0, 30)
+          && isNullableString(data, 'verifiedBy', 0, 120)
+          && isNullableString(data, 'rejectedBy', 0, 120)
+          && isNullableString(data, 'rejectionReason', 0, 500)
+          && (!('failureType' in data) || data.failureType == null || data.failureType in ['rejected', 'failed', 'reversed'])
+          && isNullableString(data, 'reviewNotes', 0, 500)
+          && isNullableBool(data, 'amountMismatchAcknowledged')
+          && isNullableString(data, 'notes', 0, 1000)
+          && isNullableTimestamp(data, 'submittedAt')
+          && isNullableTimestamp(data, 'verifiedAt')
+          && isNullableTimestamp(data, 'rejectedAt')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidUtrEntry(data) {
+      return hasOnlyAllowedFields(data, [
+               'utrNumber', 'paymentId', 'paymentReference', 'status',
+               'amountPaise', 'contributorPhone', 'updatedAt'
+             ])
+          && data.utrNumber is string
+          && data.utrNumber.size() >= 8
+          && data.utrNumber.size() <= 40
+          && data.paymentId is string
+          && data.paymentId.size() > 0
+          && data.paymentId.size() <= 120
+          && data.paymentReference is string
+          && data.paymentReference.size() >= 6
+          && data.paymentReference.size() <= 40
+          && data.status in ['pending_verification', 'review_required', 'verified_paid', 'rejected']
+          && data.amountPaise is number
+          && data.amountPaise > 0
+          && data.amountPaise <= 10000000000
+          && isValidPhone(data.contributorPhone)
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidKuppamHandler(data) {
+      return hasOnlyAllowedFields(data, [
+               'name', 'phone', 'role', 'notes', 'isActive', 'createdAt', 'updatedAt'
+             ])
+          && data.name is string
+          && data.name.size() > 0
+          && data.name.size() <= 120
+          && isOptionalString(data, 'phone', 0, 20)
+          && isOptionalString(data, 'role', 0, 80)
+          && isOptionalString(data, 'notes', 0, 1000)
+          && isNullableBool(data, 'isActive')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    function isValidFinanceRecord(data) {
+      return hasOnlyAllowedFields(data, [
+               'recordNumber', 'type', 'amountPaise', 'sourceType', 'sourceHandlerId',
+               'sourceHandlerName', 'targetHandlerId', 'targetHandlerName', 'title',
+               'category', 'recipient', 'date', 'notes', 'status', 'cancellationReason',
+               'cancelledByUid', 'cancelledByName', 'cancelledAt', 'createdByUid',
+               'createdByName', 'createdAt', 'updatedByUid', 'updatedByName', 'updatedAt'
+             ])
+          && data.amountPaise is number
+          && data.amountPaise > 0
+          && data.amountPaise <= 10000000000
+          && data.recordNumber is string
+          && data.recordNumber.size() > 0
+          && data.recordNumber.size() <= 60
+          && data.type in ['handover', 'expense', 'landowner_payment']
+          && data.status in ['active', 'cancelled']
+          && (!('sourceType' in data) || data.sourceType in ['district', 'kuppam_main', 'handler'])
+          && isOptionalString(data, 'title', 0, 200)
+          && isOptionalString(data, 'category', 0, 80)
+          && isOptionalString(data, 'date', 0, 30)
+          && isOptionalString(data, 'notes', 0, 1000)
+          && isOptionalString(data, 'recipient', 0, 120)
+          && isOptionalString(data, 'sourceHandlerId', 0, 100)
+          && isOptionalString(data, 'sourceHandlerName', 0, 120)
+          && isOptionalString(data, 'targetHandlerId', 0, 100)
+          && isOptionalString(data, 'targetHandlerName', 0, 120)
+          && isOptionalString(data, 'cancellationReason', 0, 500)
+          && isOptionalString(data, 'createdByUid', 0, 128)
+          && isOptionalString(data, 'createdByName', 0, 120)
+          && isOptionalString(data, 'updatedByUid', 0, 128)
+          && isOptionalString(data, 'updatedByName', 0, 120)
+          && isOptionalString(data, 'cancelledByUid', 0, 128)
+          && isOptionalString(data, 'cancelledByName', 0, 120)
+          && isNullableTimestamp(data, 'cancelledAt')
+          && isNullableTimestamp(data, 'createdAt')
+          && isNullableTimestamp(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
     // 1. Campaign Aggregates (Grand Total & Live Counter)
-    // Public can read, authenticated client can increment/sync
+    // Public can read; public /offer submissions may only increment totalOfferedPaise & offerCount on 'main';
+    // Super Admin can manage all aggregate fields and delete.
     match /campaignAggregates/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow create: if isValidCampaignAggregate(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || (
+                        docId == 'main'
+                        && request.resource.data.keys().hasOnly(['totalOfferedPaise', 'offerCount', 'updatedAt'])
+                        && request.resource.data.totalOfferedPaise is number
+                        && request.resource.data.totalOfferedPaise > 0
+                        && request.resource.data.offerCount == 1
+                      )
+                    );
+      allow update: if isValidCampaignAggregate(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || (
+                        docId == 'main'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalOfferedPaise', 'offerCount', 'updatedAt'])
+                        && request.resource.data.totalOfferedPaise is number
+                        && request.resource.data.totalOfferedPaise > resource.data.get('totalOfferedPaise', 0)
+                        && (request.resource.data.totalOfferedPaise - resource.data.get('totalOfferedPaise', 0)) <= 10000000000
+                        && request.resource.data.offerCount is number
+                        && request.resource.data.offerCount == resource.data.get('offerCount', 0) + 1
+                      )
+                    );
+      allow delete: if isAuthenticated();
     }
 
     // 2. Offers (Donor Pledges)
-    // Public can submit an offer with validated fields (name, phone, amount)
-    // Public can read for live updates and receipt lookup
+    // Public can read for live updates & donor history lookup;
+    // Public can create validated pledges with paidPaise == 0 & status == 'pledged';
+    // Only Super Admin can update (e.g. paidPaise / status / corrections) or delete.
     match /offers/{offerId} {
       allow read: if true;
-      allow create: if request.resource.data.contributorName is string
-                    && isValidPhone(request.resource.data.contributorPhone)
-                    && request.resource.data.totalOfferedPaise is number
-                    && request.resource.data.totalOfferedPaise > 0;
-      allow update, delete: if true;
+      allow create: if isValidOffer(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || (
+                        request.resource.data.paidPaise == 0
+                        && request.resource.data.status == 'pledged'
+                      )
+                    );
+      allow update: if isAuthenticated()
+                    && isValidOffer(request.resource.data)
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
     }
 
     // 3. Cash Collections (Counter & Venue Collections)
-    // Volunteers and Admin record cash entries, public/receipt can read
+    // Public & Volunteers can read; Cash POS creation, verification, edits, and deletion are Super Admin only.
     match /cashCollections/{cashId} {
       allow read: if true;
-      allow create: if request.resource.data.amountPaise is number
-                    && request.resource.data.amountPaise > 0
-                    && (
-                      isValidPhone(request.resource.data.contributorPhone)
-                      || request.resource.data.hasNoPhone == true
-                    );
-      allow update, delete: if true;
+      allow create: if isAuthenticated() && isValidCashCollection(request.resource.data);
+      allow update: if isAuthenticated()
+                    && isValidCashCollection(request.resource.data)
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
     }
 
     // 4. Venue Events (Live Screen & Venue QR codes)
-    // Public can read event stats, Admin can create/update
+    // Public can read; public /offer submissions may only increment totalOfferedPaise & offerCount;
+    // Super Admin can create, edit, and delete events.
     match /events/{eventId} {
       allow read: if true;
-      allow write: if true;
+      allow create: if isValidEvent(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || (
+                        request.resource.data.keys().hasOnly(['name', 'totalOfferedPaise', 'offerCount', 'updatedAt'])
+                        && request.resource.data.totalOfferedPaise is number
+                        && request.resource.data.totalOfferedPaise > 0
+                        && request.resource.data.offerCount == 1
+                      )
+                    );
+      allow update: if isValidEvent(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || (
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'totalOfferedPaise', 'offerCount', 'updatedAt'])
+                        && request.resource.data.totalOfferedPaise is number
+                        && request.resource.data.totalOfferedPaise > resource.data.get('totalOfferedPaise', 0)
+                        && (request.resource.data.totalOfferedPaise - resource.data.get('totalOfferedPaise', 0)) <= 10000000000
+                        && request.resource.data.offerCount is number
+                        && request.resource.data.offerCount == resource.data.get('offerCount', 0) + 1
+                      )
+                    );
+      allow delete: if isAuthenticated();
     }
 
     // 5. Public Announcements for Live Screen
     match /announcements/{announcementId} {
       allow read: if true;
-      allow write: if true;
+      allow create, update: if isAuthenticated() && isValidAnnouncement(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     // 6. Volunteers (Staff PIN Authentication & POS Staff)
-    // Synchronized across all devices in real-time
+    // Readable for Volunteer PIN login; writes restricted to Super Admin.
     match /volunteers/{volunteerId} {
       allow read: if true;
-      allow write: if true;
+      allow create: if isAuthenticated() && isValidVolunteer(request.resource.data);
+      allow update: if isAuthenticated()
+                    && isValidVolunteer(request.resource.data)
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
     }
 
     // 7. System & Payment Settings (Merchant UPI ID, QR setup)
-    // Public can read merchant UPI ID and QR config; Admin saves settings
+    // Public can read merchant UPI ID and QR config; Super Admin only can write.
     match /settings/{docId} {
       allow read: if true;
-      allow write: if true;
+      allow create, update: if isAuthenticated() && isValidSettingsDoc(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     // 8. Direct Merchant UPI Payments
-    // Public can read payment slips and verification status
-    // Initiation requires a valid positive expected amount in Paise
-    // Contributors can update UTR submissions, Admins update verification statuses
-    // Deletion is strictly prevented to preserve audit trail
+    // Public can read payment slips and verification status;
+    // Public create only allowed for fresh 'initiated' attempts with null verification fields;
+    // Public update only allowed to submit/update UTR proof ('pending_verification' / 'review_required') without altering locked fields;
+    // Super Admin update allowed for verification/review/rejection without reverting verified_paid;
+    // Deletion strictly forbidden to preserve audit trail.
     match /payments/{paymentId} {
       allow read: if true;
-      allow create: if request.resource.data.expectedAmountPaise is number
-                    && request.resource.data.expectedAmountPaise > 0;
-      allow update: if true;
+      allow create: if isValidPayment(request.resource.data)
+                    && request.resource.data.status == 'initiated'
+                    && request.resource.data.verifiedAmountPaise == null
+                    && request.resource.data.receiptNumber == null
+                    && request.resource.data.verifiedBy == null
+                    && request.resource.data.verifiedAt == null
+                    && (!('rejectedAt' in request.resource.data) || request.resource.data.rejectedAt == null)
+                    && (!('rejectedBy' in request.resource.data) || request.resource.data.rejectedBy == null)
+                    && (!('rejectionReason' in request.resource.data) || request.resource.data.rejectionReason == null)
+                    && (!('failureType' in request.resource.data) || request.resource.data.failureType == null);
+      allow update: if isValidPayment(request.resource.data)
+                    && (
+                      (
+                        isAuthenticated()
+                        && request.resource.data.status in ['verified_paid', 'rejected', 'review_required']
+                        && !(resource.data.status == 'verified_paid' && request.resource.data.status != 'verified_paid')
+                        && (
+                          request.resource.data.status != 'verified_paid'
+                          || (request.resource.data.verifiedAmountPaise is number && request.resource.data.verifiedAmountPaise > 0)
+                        )
+                        && areImmutableFieldsUnchanged(['paymentAttemptId', 'paymentReference', 'expectedAmountPaise', 'createdAt'])
+                      )
+                      || (
+                        request.auth == null
+                        && resource.data.status in ['initiated', 'pending_verification', 'review_required']
+                        && request.resource.data.status in ['pending_verification', 'review_required']
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                          'utrNumber', 'actualPaidPaise', 'amountDifferencePaise', 'payerName',
+                          'screenshotUrl', 'notes', 'status', 'reviewNotes', 'submittedAt', 'updatedAt'
+                        ])
+                        && request.resource.data.utrNumber is string
+                        && request.resource.data.utrNumber.size() >= 8
+                        && request.resource.data.utrNumber.size() <= 30
+                        && request.resource.data.actualPaidPaise is number
+                        && request.resource.data.actualPaidPaise > 0
+                      )
+                    );
       allow delete: if false;
     }
 
     // 9. UTR Registry (Duplicate UTR prevention in atomic transactions)
-    // Used in Firestore transactions to verify uniqueness and register UTRs
+    // Public can read; public can only create/update pending_verification or review_required entries for the same paymentId;
+    // Never allow overwriting a verified_paid UTR; deletion strictly forbidden.
     match /utrRegistry/{utr} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create: if isValidUtrEntry(request.resource.data)
+                    && (
+                      isAuthenticated()
+                      || request.resource.data.status in ['pending_verification', 'review_required']
+                    );
+      allow update: if isValidUtrEntry(request.resource.data)
+                    && resource.data.status != 'verified_paid'
+                    && (
+                      isAuthenticated()
+                      || (
+                        resource.data.status in ['pending_verification', 'review_required']
+                        && request.resource.data.status in ['pending_verification', 'review_required']
+                        && request.resource.data.paymentId == resource.data.paymentId
+                        && request.resource.data.utrNumber == resource.data.utrNumber
+                      )
+                    );
+      allow delete: if false;
     }
 
     // 10. Kuppam Fund Handlers & Custodians (Finance Module)
+    // Volunteers have read-only access; Super Admin only can write.
     match /kuppamHandlers/{handlerId} {
       allow read: if true;
-      allow create: if request.resource.data.name is string
-                    && request.resource.data.name.size() > 0;
-      allow update, delete: if true;
+      allow create: if isAuthenticated() && isValidKuppamHandler(request.resource.data);
+      allow update: if isAuthenticated()
+                    && isValidKuppamHandler(request.resource.data)
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
     }
 
     // 11. Finance Records (Handovers, Expenses, Landowner Payments)
+    // Volunteers have read-only access; Super Admin only can write.
     match /financeRecords/{recordId} {
       allow read: if true;
-      allow create: if request.resource.data.amountPaise is number
-                    && request.resource.data.amountPaise > 0
-                    && request.resource.data.recordNumber is string
-                    && request.resource.data.type in ['handover', 'expense', 'landowner_payment']
-                    && request.resource.data.status in ['active', 'cancelled'];
-      allow update: if true;
-      allow delete: if true;
+      allow create: if isAuthenticated() && isValidFinanceRecord(request.resource.data);
+      allow update: if isAuthenticated()
+                    && isValidFinanceRecord(request.resource.data)
+                    && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAuthenticated();
     }
 
-    // 12. Legacy Finance Accounts & Transactions (Backwards Compatibility)
+    // 12. Legacy Finance Accounts & Transactions (Backwards Compatibility - Admin Only)
     match /financeAccounts/{accountId} {
-      allow read, write: if true;
+      allow read, write: if isAuthenticated();
     }
 
     match /financeTransactions/{transactionId} {
-      allow read, write: if true;
+      allow read, write: if isAuthenticated();
     }
 
     // Deny all other collections by default for security

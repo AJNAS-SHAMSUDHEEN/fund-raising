@@ -385,7 +385,27 @@ export default function OfferSlipPage() {
             <span>ഹോം പേജിലേക്ക് (Home)</span>
           </Link>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <Link
+              href={`/pay?offerId=${encodeURIComponent(dbData?.id || offerNumber)}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '9px 16px',
+                borderRadius: '10px',
+                border: 'none',
+                background: '#2563EB',
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '0.86rem',
+                textDecoration: 'none',
+                boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
+              }}
+            >
+              <span>Pay Full / Partial via UPI</span>
+            </Link>
+
             <button
               type="button"
               onClick={handleDownloadImage}
