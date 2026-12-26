@@ -12,14 +12,18 @@ const firebaseConfig = {
   measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || '',
 };
 
-// Initialize Firebase singleton
-let app: FirebaseApp;
-if (!getApps().length) {
-  app = initializeApp(firebaseConfig);
-} else {
-  app = getApp();
+const hasFirebaseConfig = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+
+// Initialize Firebase singleton safely (prevents Next.js build-time crash when env vars are absent)
+let app: FirebaseApp | null = null;
+if (hasFirebaseConfig) {
+  app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+} else if (typeof console !== 'undefined') {
+  console.warn(
+    'Firebase config is missing (NEXT_PUBLIC_FIREBASE_API_KEY / PROJECT_ID). Set env vars in .env.local or Vercel Dashboard.'
+  );
 }
 
-export const db: Firestore = getFirestore(app);
-export const auth: Auth = getAuth(app);
+export const db: Firestore = (app ? getFirestore(app) : null) as Firestore;
+export const auth: Auth = (app ? getAuth(app) : null) as Auth;
 export default app;

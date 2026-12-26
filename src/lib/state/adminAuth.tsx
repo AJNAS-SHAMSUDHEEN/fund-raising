@@ -212,6 +212,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (e) {}
 
+    if (!auth) {
+      setIsLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser: User | null) => {
       if (firebaseUser) {
         // Super Admin verified by Firebase Auth (must exist in Firebase Console Users)
@@ -240,6 +245,11 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithEmail = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     setIsLoading(true);
     const cleanEmail = email.trim().toLowerCase();
+
+    if (!auth) {
+      setIsLoading(false);
+      return { success: false, error: 'Firebase configuration missing. Check NEXT_PUBLIC_FIREBASE_* env vars.' };
+    }
 
     try {
       localStorage.removeItem('masjid_volunteer_session');
@@ -408,7 +418,9 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem('masjid_volunteers_cache');
     setVolunteers([]);
     try {
-      await signOut(auth);
+      if (auth) {
+        await signOut(auth);
+      }
     } catch (e) {}
     setAdminUser(null);
     setIsLoading(false);
