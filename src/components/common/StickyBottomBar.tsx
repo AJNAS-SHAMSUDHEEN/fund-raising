@@ -50,10 +50,11 @@ export default function StickyBottomBar() {
     }
   };
 
-  // Hide sticky bar on /live, /admin, /offer, /pay, or /receipt
+  // Hide sticky bar on /live, /admin, /portal, /offer, /pay, or /receipt
   if (
     pathname?.startsWith('/live') ||
     pathname?.startsWith('/admin') ||
+    pathname?.startsWith('/portal') ||
     pathname?.startsWith('/offer') ||
     pathname?.startsWith('/pay') ||
     pathname?.startsWith('/receipt')

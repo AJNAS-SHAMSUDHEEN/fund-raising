@@ -39,28 +39,21 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const [modalError, setModalError] = useState('');
   const [isAddingVol, setIsAddingVol] = useState(false);
 
-  // If on login page, render children directly without admin sidebar
-  const isLoginPage = pathname === '/admin/login';
-
   // Auto-close mobile drawer when navigating
   useEffect(() => {
     setIsMobileDrawerOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (!isLoading && !adminUser && !isLoginPage) {
-      router.push('/admin/login');
+    if (!isLoading && !adminUser) {
+      router.replace('/');
     } else if (!isLoading && adminUser && adminUser.role === 'volunteer') {
       const restrictedForVolunteer = ['/admin/cash', '/admin/verify', '/admin/events', '/admin/settings'];
       if (restrictedForVolunteer.includes(pathname) || pathname === '/admin') {
         router.replace('/admin/reports');
       }
     }
-  }, [adminUser, isLoading, isLoginPage, pathname, router]);
-
-  if (isLoginPage) {
-    return <>{children}</>;
-  }
+  }, [adminUser, isLoading, pathname, router]);
 
   if (isLoading || !adminUser) {
     return (
@@ -81,7 +74,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
           borderRadius: '50%',
           animation: 'spin 0.8s linear infinite',
         }} />
-        <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Verifying Admin Authorization...</span>
+        <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Loading...</span>
         <style jsx>{`
           @keyframes spin {
             to { transform: rotate(360deg); }
@@ -371,7 +364,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
             onClick={async () => {
               setIsMobileDrawerOpen(false);
               await logout();
-              router.push('/admin/login');
+              router.replace('/');
             }}
             style={{
               display: 'flex',

@@ -248,7 +248,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     if (!auth) {
       setIsLoading(false);
-      return { success: false, error: 'Firebase configuration missing. Check NEXT_PUBLIC_FIREBASE_* env vars.' };
+      return { success: false, error: 'Authentication service is temporarily unavailable.' };
     }
 
     try {
@@ -273,7 +273,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         err.code === 'auth/invalid-credential' ||
         err.code === 'auth/user-not-found'
       ) {
-        errorMsg = 'Incorrect email or password, or account not authorized in Firebase Console.';
+        errorMsg = 'Invalid email or password, or account not authorized.';
       } else if (err.code === 'auth/too-many-requests') {
         errorMsg = 'Too many failed login attempts. Please wait a moment.';
       } else if (err.code === 'auth/network-request-failed') {
@@ -360,8 +360,8 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
         updatedAt: serverTimestamp(),
       });
     } catch (e: any) {
-      console.error('Firestore save volunteer error:', e);
-      return { success: false, error: `Failed to save to database: ${e?.message || 'Check firestore rules'}` };
+      console.error('Save volunteer error:', e);
+      return { success: false, error: 'Failed to save volunteer. Please check admin permissions.' };
     }
 
     const updated = [newVol, ...volunteers.filter((v) => v.id !== newVol.id)];
