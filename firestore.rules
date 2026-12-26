@@ -630,8 +630,7 @@ service cloud.firestore {
                         && areImmutableFieldsUnchanged(['paymentAttemptId', 'paymentReference', 'expectedAmountPaise', 'createdAt'])
                       )
                       || (
-                        request.auth == null
-                        && resource.data.status in ['initiated', 'pending_verification', 'review_required']
+                        resource.data.status in ['initiated', 'pending_verification', 'review_required']
                         && request.resource.data.status in ['pending_verification', 'review_required']
                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                           'utrNumber', 'actualPaidPaise', 'amountDifferencePaise', 'payerName',
