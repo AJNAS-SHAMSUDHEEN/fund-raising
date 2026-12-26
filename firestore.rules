@@ -7,7 +7,7 @@ service cloud.firestore {
     // ===============================================================
     //
     // Auth Model:
-    //   - Super Admins: Firebase Auth (`request.auth != null`)
+    //   - Super Admins: Firebase Auth (non-anonymous: `request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'`)
     //   - Volunteers: Keyed lookup in `volunteerAccess/{accessKey}` (`request.auth == null`), read-only in UI
     //   - Public Donors: Unauthenticated (`request.auth == null`)
     //
@@ -72,7 +72,7 @@ service cloud.firestore {
     // ===============================================================
 
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     // Validate minimum 8-digit international / national phone number with upper bound
@@ -166,7 +166,14 @@ service cloud.firestore {
           && data.contributorName is string
           && data.contributorName.size() > 0
           && data.contributorName.size() <= 120
-          && isValidPhone(data.contributorPhone)
+          && (
+               ('contributorPhone' in data && isValidPhone(data.contributorPhone))
+               || (
+                    isAuthenticated()
+                    && data.get('hasNoPhone', false) == true
+                    && isOptionalString(data, 'contributorPhone', 0, 20)
+                  )
+             )
           && data.totalOfferedPaise is number
           && data.totalOfferedPaise > 0
           && data.totalOfferedPaise <= 10000000000
@@ -188,7 +195,7 @@ service cloud.firestore {
           && (!('receivingEntity' in data) || data.receivingEntity in ['unit', 'district', 'external'])
           && isOptionalString(data, 'receivingEntityName', 0, 120)
           && isOptionalString(data, 'lastEditedBy', 0, 120)
-          && isNullableTimestamp(data, 'createdAt')
+          && (!('createdAt' in data) || data.createdAt == null || (data.createdAt is string && data.createdAt.size() <= 100) || data.createdAt is timestamp)
           && isNullableTimestamp(data, 'updatedAt')
           && isNullableTimestamp(data, 'lastEditedAt');
     }
@@ -206,8 +213,11 @@ service cloud.firestore {
           && data.amountPaise > 0
           && data.amountPaise <= 10000000000
           && (
-               isValidPhone(data.contributorPhone)
-               || data.hasNoPhone == true
+               ('contributorPhone' in data && isValidPhone(data.contributorPhone))
+               || (
+                    data.get('hasNoPhone', false) == true
+                    && isOptionalString(data, 'contributorPhone', 0, 20)
+                  )
              )
           && data.status in ['pending_verification', 'verified', 'rejected', 'adjusted']
           && isOptionalString(data, 'receiptNumber', 1, 40)
@@ -233,7 +243,7 @@ service cloud.firestore {
           && isNullableTimestamp(data, 'verifiedAt')
           && isNullableTimestamp(data, 'rejectedAt')
           && isNullableTimestamp(data, 'lastEditedAt')
-          && isNullableTimestamp(data, 'createdAt')
+          && (!('createdAt' in data) || data.createdAt == null || (data.createdAt is string && data.createdAt.size() <= 100) || data.createdAt is timestamp)
           && isNullableTimestamp(data, 'updatedAt');
     }
 
@@ -609,6 +619,9 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isValidPayment(request.resource.data)
                     && request.resource.data.status == 'initiated'
+                    && request.resource.data.actualPaidPaise == null
+                    && request.resource.data.submittedAt == null
+                    && request.resource.data.amountDifferencePaise == 0
                     && request.resource.data.verifiedAmountPaise == null
                     && request.resource.data.receiptNumber == null
                     && request.resource.data.verifiedBy == null
@@ -641,6 +654,8 @@ service cloud.firestore {
                         && request.resource.data.utrNumber.size() <= 30
                         && request.resource.data.actualPaidPaise is number
                         && request.resource.data.actualPaidPaise > 0
+                        && request.resource.data.amountDifferencePaise == request.resource.data.actualPaidPaise - resource.data.expectedAmountPaise
+                        && (request.resource.data.amountDifferencePaise == 0 || request.resource.data.status == 'review_required')
                       )
                     );
       allow delete: if false;
@@ -652,11 +667,13 @@ service cloud.firestore {
     match /utrRegistry/{utr} {
       allow read: if true;
       allow create: if isValidUtrEntry(request.resource.data)
+                    && request.resource.data.utrNumber == utr
                     && (
                       isAuthenticated()
                       || request.resource.data.status in ['pending_verification', 'review_required']
                     );
       allow update: if isValidUtrEntry(request.resource.data)
+                    && request.resource.data.utrNumber == utr
                     && resource.data.status != 'verified_paid'
                     && (
                       isAuthenticated()
