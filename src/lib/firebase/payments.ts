@@ -637,6 +637,8 @@ export async function verifyUpiPaymentByAdmin(
     }
 
     tx.update(paymentRef, {
+      ...(!payment.paymentAttemptId ? { paymentAttemptId: `LEG-${payment.id}` } : {}),
+      ...(!payment.paymentType ? { paymentType: payment.offerId ? 'offer_full' : 'direct' } : {}),
       status: 'verified_paid',
       utrNumber: effectiveUtr,
       actualPaidPaise: payment.actualPaidPaise ?? finalPaise,
@@ -770,6 +772,8 @@ export async function markUpiPaymentReviewRequired(
       throw new Error('Verified payments cannot be reverted to review_required.');
     }
     tx.update(payRef, {
+      ...(!p.paymentAttemptId ? { paymentAttemptId: `LEG-${paymentId}` } : {}),
+      ...(!p.paymentType ? { paymentType: p.offerId ? 'offer_full' : 'direct' } : {}),
       status: 'review_required',
       reviewNotes: `[${adminName}] ${reviewNotes.trim()}`,
       updatedAt: serverTimestamp(),
@@ -832,6 +836,8 @@ export async function rejectUpiPaymentByAdmin(params: {
       throw new Error('Already verified payments cannot be rejected directly.');
     }
     tx.update(payRef, {
+      ...(!p.paymentAttemptId ? { paymentAttemptId: `LEG-${params.paymentId}` } : {}),
+      ...(!p.paymentType ? { paymentType: p.offerId ? 'offer_full' : 'direct' } : {}),
       status: 'rejected',
       failureType,
       rejectionReason: params.reason.trim(),
