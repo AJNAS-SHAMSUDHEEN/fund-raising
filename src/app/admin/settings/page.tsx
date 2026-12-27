@@ -295,10 +295,36 @@ export default function CampaignSettingsPage() {
           marginBottom: '28px',
           boxShadow: 'var(--shadow-sm)',
         }}>
-          <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-900)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <QrCode size={18} color="#059669" />
-            <span>4. SBI Merchant UPI &amp; Bank Verification Details</span>
-          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-900)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <QrCode size={18} color="#059669" />
+              <span>4. Bank Transfer &amp; Merchant UPI Details (Displayed on /pay)</span>
+            </h3>
+
+            <label style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '6px 12px',
+              borderRadius: '8px',
+              background: upiConfig.isUpiEnabled ? '#ECFDF5' : '#FEF2F2',
+              border: `1px solid ${upiConfig.isUpiEnabled ? '#A7F3D0' : '#FECACA'}`,
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              color: upiConfig.isUpiEnabled ? '#065F46' : '#991B1B',
+              cursor: 'pointer',
+            }}>
+              <input
+                type="checkbox"
+                checked={Boolean(upiConfig.isUpiEnabled)}
+                onChange={(e) => setUpiConfig({ ...upiConfig, isUpiEnabled: e.target.checked })}
+              />
+              <span>{upiConfig.isUpiEnabled ? 'Online Payment Enabled' : 'Online Payment Disabled'}</span>
+            </label>
+          </div>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', marginBottom: '16px' }}>
+            Bank Account Number, IFSC, Branch, and Merchant UPI ID entered below are shown directly to donors on the Payment page for QR scan or Bank Transfer.
+          </p>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px', marginBottom: '16px' }}>
             <div>

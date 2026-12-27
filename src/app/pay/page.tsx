@@ -14,13 +14,13 @@ import {
   Clock,
   Coins,
   Copy,
+  Download,
   FileCheck2,
   Handshake,
   Image as ImageIcon,
   QrCode,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Upload,
 } from 'lucide-react';
 import { useUserSession } from '@/lib/state/userSession';
@@ -118,8 +118,8 @@ function PayWorkflowContent() {
   const [actualPaidRupeesInput, setActualPaidRupeesInput] = useState('');
   const [payerNameInput, setPayerNameInput] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
-  const [copiedUpi, setCopiedUpi] = useState(false);
-  const [copiedRef, setCopiedRef] = useState(false);
+  const [copiedField, setCopiedField] = useState<'upi' | 'ref' | 'acc' | 'ifsc' | null>(null);
+  const qrWrapperRef = React.useRef<HTMLDivElement | null>(null);
 
   const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -393,20 +393,44 @@ function PayWorkflowContent() {
     }
   };
 
-  const handleCopyUpi = async () => {
+  const handleCopyText = async (field: 'upi' | 'ref' | 'acc' | 'ifsc', text: string) => {
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(settings.merchantUpiId);
-      setCopiedUpi(true);
-      setTimeout(() => setCopiedUpi(false), 2500);
+      await navigator.clipboard.writeText(text);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2500);
     } catch {}
   };
 
-  const handleCopyRef = async () => {
-    if (!activeAttempt) return;
+  const handleDownloadQr = () => {
+    if (!qrWrapperRef.current || !activeAttempt) return;
+    const svg = qrWrapperRef.current.querySelector('svg');
+    if (!svg) return;
     try {
-      await navigator.clipboard.writeText(activeAttempt.paymentReference);
-      setCopiedRef(true);
-      setTimeout(() => setCopiedRef(false), 2500);
+      const serializer = new XMLSerializer();
+      const svgStr = serializer.serializeToString(svg);
+      const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        const pad = 28;
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width + pad * 2;
+        canvas.height = img.height + pad * 2;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, pad, pad);
+          const pngUrl = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = pngUrl;
+          a.download = `Masjid-Fund-QR-${activeAttempt.paymentReference}.png`;
+          a.click();
+        }
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
     } catch {}
   };
 
@@ -938,14 +962,14 @@ function PayWorkflowContent() {
                 opacity: isBusy || (mode === 'offer' && unpaidOffers.length === 0) ? 0.6 : 1,
               }}
             >
-              <span>{isBusy ? 'Generating Payment Reference...' : 'Proceed to Pay via UPI (QR / UPI App)'}</span>
+              <span>{isBusy ? 'Generating Payment Reference...' : 'Proceed to Pay (QR / Bank Transfer)'}</span>
               <ArrowRight size={18} />
             </button>
           </form>
         )}
 
         {/* ============================================================ */}
-        {/* STAGE 2: UPI INTENT, QR CODE & UTR PROOF SUBMISSION          */}
+        {/* STAGE 2: MERCHANT QR CODE, BANK DETAILS & UTR SUBMISSION     */}
         {/* ============================================================ */}
         {stage === 'upi_pay' && activeAttempt && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -986,7 +1010,7 @@ function PayWorkflowContent() {
                     </code>
                     <button
                       type="button"
-                      onClick={handleCopyRef}
+                      onClick={() => handleCopyText('ref', activeAttempt.paymentReference)}
                       style={{
                         background: 'rgba(255,255,255,0.15)',
                         border: 'none',
@@ -997,7 +1021,7 @@ function PayWorkflowContent() {
                       }}
                       title="Copy Payment Reference"
                     >
-                      {copiedRef ? <Check size={14} /> : <Copy size={14} />}
+                      {copiedField === 'ref' ? <Check size={14} /> : <Copy size={14} />}
                     </button>
                   </div>
                   <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', marginTop: '4px' }}>
@@ -1025,7 +1049,7 @@ function PayWorkflowContent() {
                   alignItems: 'center',
                 }}
               >
-                {/* Left: QR Code for Desktop / Scanner */}
+                {/* Left: QR Code + Download for Gallery Scan */}
                 <div
                   style={{
                     textAlign: 'center',
@@ -1041,6 +1065,7 @@ function PayWorkflowContent() {
                   </div>
 
                   <div
+                    ref={qrWrapperRef}
                     style={{
                       background: '#FFFFFF',
                       padding: '14px',
@@ -1056,91 +1081,190 @@ function PayWorkflowContent() {
                     />
                   </div>
 
-                  <div style={{ marginTop: '12px', fontSize: '0.78rem', color: '#475569' }}>
-                    Prefilled Amount: <strong>{formatINRFromPaise(activeAttempt.expectedAmountPaise)}</strong>
+                  <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#475569' }}>
+                    Amount: <strong>{formatINRFromPaise(activeAttempt.expectedAmountPaise)}</strong>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadQr}
+                    style={{
+                      marginTop: '10px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '7px 14px',
+                      borderRadius: '9px',
+                      border: '1px solid #CBD5E1',
+                      background: '#FFFFFF',
+                      color: '#0F172A',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Download size={14} color="#059669" />
+                    <span>Save QR to Scan in UPI App</span>
+                  </button>
                 </div>
 
-                {/* Right: Mobile UPI Intent + Merchant Details */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {/* Right: Manual Bank Account Details & Copyable UPI ID */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <div>
                     <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
-                      SBI Merchant Account
+                      Bank Account &amp; UPI Details
                     </span>
                     <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#0F172A', marginTop: '2px' }}>
-                      {settings.merchantDisplayName} ({settings.bankBranch})
-                    </div>
-                    <div style={{ fontSize: '0.8rem', color: '#475569' }}>
-                      <Building2 size={13} style={{ display: 'inline', marginRight: '4px' }} />
-                      {settings.bankAccountName} • SBI
+                      {settings.merchantDisplayName || 'Salafi Masjid Kuppam'}
                     </div>
                   </div>
 
-                  {/* UPI ID Box with Copy */}
-                  <div
-                    style={{
-                      background: '#F0FDF4',
-                      border: '1px solid #BBF7D0',
-                      borderRadius: '12px',
-                      padding: '10px 12px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '8px',
-                    }}
-                  >
-                    <div style={{ overflow: 'hidden' }}>
-                      <span style={{ fontSize: '0.7rem', color: '#166534', display: 'block', fontWeight: 700 }}>
-                        Merchant UPI ID
-                      </span>
-                      <code style={{ fontSize: '0.88rem', fontWeight: 800, color: '#14532D', wordBreak: 'break-all' }}>
-                        {settings.merchantUpiId}
-                      </code>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleCopyUpi}
+                  {/* Direct Bank Transfer Card (Account Number + IFSC from Admin Settings) */}
+                  {(settings.bankAccountNumber || settings.bankIfsc || settings.bankAccountName) && (
+                    <div
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '7px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid #86EFAC',
-                        background: copiedUpi ? '#16A34A' : '#FFFFFF',
-                        color: copiedUpi ? '#FFFFFF' : '#15803D',
-                        fontSize: '0.78rem',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        flexShrink: 0,
+                        background: '#F8FAFC',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '14px',
+                        padding: '12px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
                       }}
                     >
-                      {copiedUpi ? <Check size={14} /> : <Copy size={14} />}
-                      <span>{copiedUpi ? 'Copied' : 'Copy UPI ID'}</span>
-                    </button>
-                  </div>
+                      {settings.bankAccountName && (
+                        <div>
+                          <span style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>
+                            Account Holder Name
+                          </span>
+                          <span style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0F172A' }}>
+                            {settings.bankAccountName}
+                          </span>
+                        </div>
+                      )}
 
-                  {/* Mobile UPI Intent Button */}
-                  <a
-                    href={activeAttempt.upiIntentUri}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '8px',
-                      padding: '14px 18px',
-                      borderRadius: '12px',
-                      background: 'linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)',
-                      color: '#FFFFFF',
-                      fontWeight: 800,
-                      fontSize: '0.96rem',
-                      textDecoration: 'none',
-                      boxShadow: '0 4px 14px rgba(37, 99, 235, 0.28)',
-                    }}
-                  >
-                    <Smartphone size={18} />
-                    <span>Pay via UPI App (GPay / PhonePe / Paytm)</span>
-                  </a>
+                      {settings.bankAccountNumber && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                          <div style={{ overflow: 'hidden' }}>
+                            <span style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>
+                              Account Number
+                            </span>
+                            <code style={{ fontSize: '0.96rem', fontWeight: 900, color: '#0F172A', letterSpacing: '0.5px' }}>
+                              {settings.bankAccountNumber}
+                            </code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText('acc', settings.bankAccountNumber)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '6px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid #CBD5E1',
+                              background: copiedField === 'acc' ? '#0F172A' : '#FFFFFF',
+                              color: copiedField === 'acc' ? '#FFFFFF' : '#334155',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {copiedField === 'acc' ? <Check size={13} /> : <Copy size={13} />}
+                            <span>{copiedField === 'acc' ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {settings.bankIfsc && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                          <div style={{ overflow: 'hidden' }}>
+                            <span style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: 700, textTransform: 'uppercase', display: 'block' }}>
+                              IFSC Code
+                            </span>
+                            <code style={{ fontSize: '0.92rem', fontWeight: 800, color: '#0F172A' }}>
+                              {settings.bankIfsc}
+                            </code>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText('ifsc', settings.bankIfsc)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '6px 10px',
+                              borderRadius: '8px',
+                              border: '1px solid #CBD5E1',
+                              background: copiedField === 'ifsc' ? '#0F172A' : '#FFFFFF',
+                              color: copiedField === 'ifsc' ? '#FFFFFF' : '#334155',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {copiedField === 'ifsc' ? <Check size={13} /> : <Copy size={13} />}
+                            <span>{copiedField === 'ifsc' ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {settings.bankBranch && (
+                        <div style={{ fontSize: '0.78rem', color: '#475569', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          <Building2 size={13} />
+                          <span>Branch: <strong>{settings.bankBranch}</strong></span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* UPI ID Box with Copy */}
+                  {settings.merchantUpiId && (
+                    <div
+                      style={{
+                        background: '#F0FDF4',
+                        border: '1px solid #BBF7D0',
+                        borderRadius: '12px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ overflow: 'hidden' }}>
+                        <span style={{ fontSize: '0.7rem', color: '#166534', display: 'block', fontWeight: 700 }}>
+                          Merchant UPI ID
+                        </span>
+                        <code style={{ fontSize: '0.88rem', fontWeight: 800, color: '#14532D', wordBreak: 'break-all' }}>
+                          {settings.merchantUpiId}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('upi', settings.merchantUpiId)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '7px 12px',
+                          borderRadius: '8px',
+                          border: '1px solid #86EFAC',
+                          background: copiedField === 'upi' ? '#16A34A' : '#FFFFFF',
+                          color: copiedField === 'upi' ? '#FFFFFF' : '#15803D',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {copiedField === 'upi' ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copiedField === 'upi' ? 'Copied' : 'Copy UPI ID'}</span>
+                      </button>
+                    </div>
+                  )}
 
                   <div
                     style={{
@@ -1150,10 +1274,10 @@ function PayWorkflowContent() {
                       padding: '10px 12px',
                       fontSize: '0.78rem',
                       color: '#92400E',
-                      lineHeight: 1.45,
+                      lineHeight: 1.5,
                     }}
                   >
-                    ⚠️ <strong>Important:</strong> Opening a UPI app does not automatically confirm payment. Your attempt is safely saved under <strong>{activeAttempt.paymentReference}</strong>. Submit your UTR below after paying, or return anytime via <em>Payments &amp; History</em>.
+                    ℹ️ <strong>പണമയക്കേണ്ട വിധം:</strong> QR Code സ്കാൻ ചെയ്യുകയോ (അല്ലെങ്കിൽ Save QR ക്ലിക്ക് ചെയ്ത് UPI ആപ്പിൽ Upload from Gallery ഉപയോഗിക്കുകയോ), മുകളിലുള്ള <strong>Account Number &amp; IFSC / UPI ID</strong> കോപ്പി ചെയ്ത് പണം അയക്കുകയോ ചെയ്യുക. ശേഷം താഴെ UTR നമ്പർ നൽകുക (Ref: <strong>{activeAttempt.paymentReference}</strong>).
                   </div>
                 </div>
               </div>
