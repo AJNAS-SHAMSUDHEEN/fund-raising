@@ -119,6 +119,7 @@ function PayWorkflowContent() {
   const [payerNameInput, setPayerNameInput] = useState('');
   const [screenshotDataUrl, setScreenshotDataUrl] = useState('');
   const [copiedField, setCopiedField] = useState<'upi' | 'ref' | 'acc' | 'ifsc' | null>(null);
+  const [showRefPopup, setShowRefPopup] = useState(false);
   const qrWrapperRef = React.useRef<HTMLDivElement | null>(null);
 
   const [isBusy, setIsBusy] = useState(false);
@@ -331,6 +332,7 @@ function PayWorkflowContent() {
       setUtrInput('');
       setScreenshotDataUrl('');
       setStage('upi_pay');
+      setShowRefPopup(true);
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -1585,6 +1587,119 @@ function PayWorkflowContent() {
           </div>
         )}
       </div>
+
+      {/* ============================================================ */}
+      {/* REFERENCE CODE NOTES REMINDER POPUP MODAL                    */}
+      {/* ============================================================ */}
+      {showRefPopup && activeAttempt && stage === 'upi_pay' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.65)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 9999,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '420px',
+              background: '#FFFFFF',
+              borderRadius: '22px',
+              padding: '24px 20px',
+              border: '2px solid #F59E0B',
+              boxShadow: '0 24px 48px rgba(15, 23, 42, 0.28)',
+              textAlign: 'center',
+            }}
+          >
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '50%',
+                background: '#FEF3C7',
+                color: '#D97706',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 12px',
+              }}
+            >
+              <Copy size={22} />
+            </div>
+
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0F172A', margin: '0 0 8px' }}>
+              പ്രധാന നിർദ്ദേശം (Payment Note)
+            </h3>
+
+            <p style={{ fontSize: '0.88rem', color: '#334155', lineHeight: 1.55, margin: '0 0 14px' }}>
+              GPay / PhonePe / Bank ആപ്പിൽ പണമയക്കുമ്പോൾ <strong>&quot;Add a note&quot;</strong> അല്ലെങ്കിൽ <strong>&quot;Remarks&quot;</strong> എന്ന ഭാഗത്ത് ഈ കോഡ് നിർബന്ധമായും പേസ്റ്റ് ചെയ്യുക:
+            </p>
+
+            <div
+              style={{
+                background: '#ECFDF5',
+                border: '1.5px dashed #10B981',
+                borderRadius: '12px',
+                padding: '12px 16px',
+                marginBottom: '16px',
+              }}
+            >
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#047857', marginBottom: '4px', textTransform: 'uppercase' }}>
+                Unique Payment Reference Code
+              </div>
+              <code style={{ fontSize: '1.35rem', fontWeight: 900, color: '#064E3B', letterSpacing: '1px' }}>
+                {activeAttempt.paymentReference}
+              </code>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleCopyText('ref', activeAttempt.paymentReference);
+                  setShowRefPopup(false);
+                }}
+                className="btn btn-primary"
+                style={{
+                  width: '100%',
+                  padding: '13px 16px',
+                  borderRadius: '12px',
+                  fontSize: '0.94rem',
+                  fontWeight: 800,
+                  gap: '8px',
+                }}
+              >
+                <Copy size={16} />
+                <span>Copy Code &amp; Continue (കോപ്പി ചെയ്ത് തുടരുക)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowRefPopup(false)}
+                style={{
+                  width: '100%',
+                  padding: '10px',
+                  borderRadius: '10px',
+                  border: '1px solid #E2E8F0',
+                  background: '#F8FAFC',
+                  color: '#475569',
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                മനസ്സിലായി, തുടരുക (Continue)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
