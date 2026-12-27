@@ -20,6 +20,8 @@ import {
   cancelFinanceRecord,
   updateFinanceRecord,
 } from '@/lib/firebase/finance';
+import { subscribeToUpiPayments } from '@/lib/firebase/payments';
+import { PaymentRecord } from '@/lib/types/payment';
 import { generateFinanceReportPDF } from '@/lib/reports/financeReportGenerator';
 import {
   Building2,
@@ -52,8 +54,9 @@ export default function FinanceManagementPage() {
   const { adminUser } = useAdminAuth();
   const isVolunteer = adminUser?.role === 'volunteer';
 
-  // 1. Live Real-Time Cash Collections from Firestore
+  // 1. Live Real-Time Cash Collections & Verified UPI Payments from Firestore
   const [cashCollections, setCashCollections] = useState<any[]>([]);
+  const [upiPayments, setUpiPayments] = useState<PaymentRecord[]>([]);
   const [isCashLoading, setIsCashLoading] = useState(true);
 
   // 2. Kuppam Custodians & Finance Records
@@ -141,7 +144,7 @@ export default function FinanceManagementPage() {
     return () => unsub();
   }, []);
 
-  // Load Kuppam Custodians & Records
+  // Load Kuppam Custodians, Finance Records & Verified UPI Payments
   useEffect(() => {
     const unsubHandlers = subscribeToKuppamHandlers((list) => {
       setHandlers(list);
@@ -149,9 +152,13 @@ export default function FinanceManagementPage() {
     const unsubRecords = subscribeToFinanceRecords((list) => {
       setRecords(list);
     });
+    const unsubUpi = subscribeToUpiPayments((list) => {
+      setUpiPayments(list || []);
+    });
     return () => {
       unsubHandlers();
       unsubRecords();
+      unsubUpi();
     };
   }, []);
 
@@ -162,6 +169,7 @@ export default function FinanceManagementPage() {
     let kuppamCollectedPaise = 0;
 
     cashCollections.forEach((c) => {
+      if (c.status === 'rejected') return;
       const amt = Number(c.amountPaise) || 0;
       totalCashPaise += amt;
       if (c.receivingEntity === 'district') {
@@ -170,6 +178,15 @@ export default function FinanceManagementPage() {
         kuppamCollectedPaise += amt;
       }
     });
+
+    // Verified Online / UPI Payments go directly into District Committee Account
+    upiPayments
+      .filter((p) => p.status === 'verified_paid')
+      .forEach((p) => {
+        const verifiedAmt = Number(p.verifiedAmountPaise ?? p.actualPaidPaise ?? p.expectedAmountPaise) || 0;
+        totalCashPaise += verifiedAmt;
+        districtCollectedPaise += verifiedAmt;
+      });
 
     const activeRecords = records.filter((r) => r.status === 'active');
 
@@ -273,7 +290,7 @@ export default function FinanceManagementPage() {
       overallNetBalancePaise,
       handlerStats,
     };
-  }, [cashCollections, records, handlers]);
+  }, [cashCollections, upiPayments, records, handlers]);
 
   // Handle Add Custodian
   const handleAddHandler = async (e: React.FormEvent) => {
@@ -994,7 +1011,7 @@ export default function FinanceManagementPage() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
-              Total Cash Collected
+              Total Funds Collected
             </span>
             <span
               style={{
@@ -1021,7 +1038,7 @@ export default function FinanceManagementPage() {
             {formatINR(financeData.totalCashPaise)}
           </div>
           <p style={{ fontSize: '0.72rem', color: '#94A3B8', marginTop: '4px', margin: 0 }}>
-            Auto aggregated from receipts
+            Cash &amp; Verified Online Receipts
           </p>
         </div>
 

@@ -362,7 +362,7 @@ export default function AdminReportsPage() {
           phone: p.contributorPhone || '',
           place: p.contributorPlace || (parentOffer?.contributorPlace || ''),
           hasNoPhone: !p.contributorPhone,
-          receivingEntity: p.receivingEntity || 'unit',
+          receivingEntity: p.receivingEntity === 'external' ? 'external' : 'district',
           receivingEntityName: '',
           type: 'cash', // Verified UPI collection realized into confirmed fund totals
           category: p.offerType || 'cash',

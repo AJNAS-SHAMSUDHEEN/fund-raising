@@ -322,7 +322,7 @@ function PayWorkflowContent() {
           mode === 'offer' && offerBreakdown ? offerBreakdown.remainingBalancePaise : undefined,
         eventId: selectedOffer?.eventId || 'general',
         eventName: selectedOffer?.eventName || 'General Campaign',
-        receivingEntity: selectedOffer?.receivingEntity || 'unit',
+        receivingEntity: 'district',
         notes: notesInput.trim(),
       });
 

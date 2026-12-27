@@ -636,9 +636,12 @@ export async function verifyUpiPaymentByAdmin(
       }
     }
 
+    const resolvedReceivingEntity = payment.receivingEntity === 'external' ? 'external' : 'district';
+
     tx.update(paymentRef, {
       ...(!payment.paymentAttemptId ? { paymentAttemptId: `LEG-${payment.id}` } : {}),
       ...(!payment.paymentType ? { paymentType: payment.offerId ? 'offer_full' : 'direct' } : {}),
+      receivingEntity: resolvedReceivingEntity,
       status: 'verified_paid',
       utrNumber: effectiveUtr,
       actualPaidPaise: payment.actualPaidPaise ?? finalPaise,
@@ -717,6 +720,7 @@ export async function verifyUpiPaymentByAdmin(
 
     return {
       ...payment,
+      receivingEntity: payment.receivingEntity === 'external' ? 'external' : 'district',
       status: 'verified_paid',
       verifiedAmountPaise: finalPaise,
       receiptNumber: nextReceiptNumber,
