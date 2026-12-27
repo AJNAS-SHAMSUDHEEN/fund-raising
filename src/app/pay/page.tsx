@@ -440,30 +440,30 @@ function PayWorkflowContent() {
       : 0;
 
   return (
-    <div style={{ padding: 'var(--space-8) 0 var(--space-16)', background: 'var(--bg-base)', minHeight: '85vh' }}>
+    <div style={{ padding: '14px 0 var(--space-12)', background: 'var(--bg-base)', minHeight: '85vh' }}>
       <div className="container" style={{ maxWidth: '780px' }}>
         {/* Back Link */}
-        <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <Link
             href={attemptIdParam ? '/history' : '/'}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              fontSize: '0.88rem',
+              fontSize: '0.84rem',
               fontWeight: 700,
               color: 'var(--brand-800)',
               textDecoration: 'none',
             }}
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={15} />
             <span>{attemptIdParam ? 'Back to Payment History' : 'Back to Home'}</span>
           </Link>
 
           <Link
             href="/history"
             style={{
-              fontSize: '0.84rem',
+              fontSize: '0.82rem',
               fontWeight: 700,
               color: '#4F46E5',
               textDecoration: 'none',
@@ -473,17 +473,16 @@ function PayWorkflowContent() {
           </Link>
         </div>
 
-        {/* Page Header */}
-        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-          <span className="badge badge-brand" style={{ marginBottom: '8px' }}>
-            <ShieldCheck size={14} /> Official SBI Merchant UPI Payment
-          </span>
-          <h1 style={{ fontSize: 'clamp(1.5rem, 3.5vw, 2.1rem)', fontWeight: 900, color: 'var(--brand-900)', margin: '4px 0' }}>
-            Salafi Masjid Contribution Payment
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-            Pay full or partial Offer amounts or make a Direct Contribution via UPI with verified receipting.
-          </p>
+        {/* Compact Page Header */}
+        <div style={{ textAlign: 'center', marginBottom: stage === 'upi_pay' ? '10px' : '18px' }}>
+          {stage !== 'upi_pay' && (
+            <h1 style={{ fontSize: 'clamp(1.35rem, 3.2vw, 1.85rem)', fontWeight: 900, color: 'var(--brand-900)', margin: '0 0 2px' }}>
+              Salafi Masjid Contribution Payment
+            </h1>
+          )}
+          <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--brand-800)', letterSpacing: '0.02em' }}>
+            Self-Assisted Contribution (സെൽഫ് അസിസ്റ്റഡ് കോൺട്രിബ്യൂഷൻ)
+          </div>
         </div>
 
         {errorMsg && (
@@ -972,71 +971,91 @@ function PayWorkflowContent() {
         {/* STAGE 2: MERCHANT QR CODE, BANK DETAILS & UTR SUBMISSION     */}
         {/* ============================================================ */}
         {stage === 'upi_pay' && activeAttempt && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* Payment Reference Banner */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {/* Compact Payment Reference Card */}
             <div
               style={{
                 background: 'linear-gradient(135deg, #064E3B 0%, #065F46 100%)',
                 color: '#FFFFFF',
-                borderRadius: '20px',
-                padding: '22px',
-                boxShadow: 'var(--shadow-md)',
+                borderRadius: '14px',
+                padding: '12px 16px',
+                boxShadow: 'var(--shadow-sm)',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                <div>
-                  <span style={{ fontSize: '0.75rem', color: '#A7F3D0', fontWeight: 700, textTransform: 'uppercase' }}>
-                    {activeAttempt.offerId ? `Offer Payment (${activeAttempt.offerNumber})` : 'Direct Contribution (No Offer)'}
-                  </span>
-                  <div style={{ fontSize: '2rem', fontWeight: 900, fontFamily: 'var(--font-display)', marginTop: '2px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '1.55rem', fontWeight: 900, fontFamily: 'var(--font-display)', lineHeight: 1.1 }}>
                     {formatINRFromPaise(activeAttempt.expectedAmountPaise)}
                   </div>
+                  <span style={{ fontSize: '0.72rem', color: '#A7F3D0', fontWeight: 700, textTransform: 'uppercase' }}>
+                    {activeAttempt.offerId ? `Offer (${activeAttempt.offerNumber})` : 'Direct Contribution'}
+                  </span>
                 </div>
 
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '0.74rem', color: '#A7F3D0' }}>Unique Payment Reference</div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
-                    <code
-                      style={{
-                        background: 'rgba(255,255,255,0.16)',
-                        padding: '5px 10px',
-                        borderRadius: '8px',
-                        fontSize: '1rem',
-                        fontWeight: 800,
-                        color: '#FEF08A',
-                      }}
-                    >
-                      {activeAttempt.paymentReference}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText('ref', activeAttempt.paymentReference)}
-                      style={{
-                        background: 'rgba(255,255,255,0.15)',
-                        border: 'none',
-                        color: '#FFFFFF',
-                        padding: '6px 8px',
-                        borderRadius: '8px',
-                        cursor: 'pointer',
-                      }}
-                      title="Copy Payment Reference"
-                    >
-                      {copiedField === 'ref' ? <Check size={14} /> : <Copy size={14} />}
-                    </button>
-                  </div>
-                  <div style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.75)', marginTop: '4px' }}>
-                    Attempt ID: {activeAttempt.paymentAttemptId}
-                  </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '0.72rem', color: '#A7F3D0', fontWeight: 600 }}>Ref:</span>
+                  <code
+                    style={{
+                      background: 'rgba(255,255,255,0.16)',
+                      padding: '4px 9px',
+                      borderRadius: '7px',
+                      fontSize: '0.88rem',
+                      fontWeight: 800,
+                      color: '#FEF08A',
+                    }}
+                  >
+                    {activeAttempt.paymentReference}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText('ref', activeAttempt.paymentReference)}
+                    style={{
+                      background: 'rgba(255,255,255,0.18)',
+                      border: 'none',
+                      color: '#FFFFFF',
+                      padding: '5px 7px',
+                      borderRadius: '7px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                    }}
+                    title="Copy Payment Reference"
+                  >
+                    {copiedField === 'ref' ? <Check size={13} /> : <Copy size={13} />}
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* UPI Intent (Mobile) & Merchant QR (Desktop/Universal) Card */}
+            {/* Highlighted Instructions Strip between Card and QR Code */}
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%)',
+                border: '1.5px solid #F59E0B',
+                borderRadius: '14px',
+                padding: '10px 14px',
+                fontSize: '0.82rem',
+                color: '#78350F',
+                lineHeight: 1.45,
+                fontWeight: 600,
+                boxShadow: '0 2px 8px rgba(245, 158, 11, 0.12)',
+              }}
+            >
+              <div style={{ fontWeight: 800, color: '#92400E', marginBottom: '2px', fontSize: '0.84rem' }}>
+                📌 പണമയക്കേണ്ട വിധം (Quick Steps):
+              </div>
+              <div>
+                1) താഴെയുള്ള <strong>QR Code സ്കാൻ</strong> ചെയ്യുക (അല്ലെങ്കിൽ <strong>Save QR</strong> ക്ലിക്ക് ചെയ്ത് UPI ആപ്പിൽ Upload ചെയ്യുക) <strong>അല്ലെങ്കിൽ Bank Account / UPI ID</strong> കോപ്പി ചെയ്ത് പണമയക്കുക.
+                {' '}2) ശേഷം <strong>12-അക്ക UTR നമ്പർ</strong> താഴെ നൽകി Submit ചെയ്യുക.
+              </div>
+            </div>
+
+            {/* Merchant QR & Bank Details Card */}
             <div
               style={{
                 background: '#FFFFFF',
-                borderRadius: '22px',
-                padding: 'clamp(18px, 3.5vw, 28px)',
+                borderRadius: '18px',
+                padding: 'clamp(14px, 3vw, 22px)',
                 border: '1px solid var(--border-light)',
                 boxShadow: 'var(--shadow-sm)',
               }}
@@ -1044,8 +1063,8 @@ function PayWorkflowContent() {
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
-                  gap: '24px',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: '16px',
                   alignItems: 'center',
                 }}
               >
@@ -1054,13 +1073,13 @@ function PayWorkflowContent() {
                   style={{
                     textAlign: 'center',
                     background: '#F8FAFC',
-                    padding: '20px',
-                    borderRadius: '18px',
+                    padding: '14px',
+                    borderRadius: '14px',
                     border: '1px solid #E2E8F0',
                   }}
                 >
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', fontWeight: 800, color: '#0F172A', marginBottom: '12px' }}>
-                    <QrCode size={16} color="#059669" />
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 800, color: '#0F172A', marginBottom: '8px' }}>
+                    <QrCode size={15} color="#059669" />
                     <span>Scan Merchant QR Code</span>
                   </div>
 
@@ -1068,44 +1087,41 @@ function PayWorkflowContent() {
                     ref={qrWrapperRef}
                     style={{
                       background: '#FFFFFF',
-                      padding: '14px',
-                      borderRadius: '14px',
+                      padding: '10px',
+                      borderRadius: '12px',
                       display: 'inline-block',
                       border: '1px solid #CBD5E1',
                     }}
                   >
                     <QRCodeSVG
                       value={activeAttempt.upiIntentUri || `upi://pay?pa=${settings.merchantUpiId}`}
-                      size={180}
+                      size={148}
                       level="M"
                     />
                   </div>
 
-                  <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#475569' }}>
-                    Amount: <strong>{formatINRFromPaise(activeAttempt.expectedAmountPaise)}</strong>
+                  <div style={{ marginTop: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={handleDownloadQr}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        background: '#FFFFFF',
+                        color: '#0F172A',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Download size={13} color="#059669" />
+                      <span>Save QR to Scan in UPI App</span>
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadQr}
-                    style={{
-                      marginTop: '10px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '7px 14px',
-                      borderRadius: '9px',
-                      border: '1px solid #CBD5E1',
-                      background: '#FFFFFF',
-                      color: '#0F172A',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Download size={14} color="#059669" />
-                    <span>Save QR to Scan in UPI App</span>
-                  </button>
                 </div>
 
                 {/* Right: Manual Bank Account Details & Copyable UPI ID */}
@@ -1266,19 +1282,6 @@ function PayWorkflowContent() {
                     </div>
                   )}
 
-                  <div
-                    style={{
-                      background: '#FFFBEB',
-                      border: '1px solid #FDE68A',
-                      borderRadius: '10px',
-                      padding: '10px 12px',
-                      fontSize: '0.78rem',
-                      color: '#92400E',
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    ℹ️ <strong>പണമയക്കേണ്ട വിധം:</strong> QR Code സ്കാൻ ചെയ്യുകയോ (അല്ലെങ്കിൽ Save QR ക്ലിക്ക് ചെയ്ത് UPI ആപ്പിൽ Upload from Gallery ഉപയോഗിക്കുകയോ), മുകളിലുള്ള <strong>Account Number &amp; IFSC / UPI ID</strong> കോപ്പി ചെയ്ത് പണം അയക്കുകയോ ചെയ്യുക. ശേഷം താഴെ UTR നമ്പർ നൽകുക (Ref: <strong>{activeAttempt.paymentReference}</strong>).
-                  </div>
                 </div>
               </div>
             </div>
