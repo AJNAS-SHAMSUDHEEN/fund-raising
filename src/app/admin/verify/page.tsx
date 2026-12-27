@@ -402,37 +402,318 @@ export default function CashVerificationPage() {
       ? upiRejected
       : upiInitiated;
 
+  const renderUpiActions = (p: PaymentRecord, compactCard: boolean) => {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://kuppam-collection.vercel.app';
+
+    if (p.status === 'pending_verification' || p.status === 'review_required') {
+      const waUrl = buildWhatsAppLink(
+        p.contributorPhone || '',
+        `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ അയച്ച *${formatINRFromPaise(p.actualPaidPaise || p.expectedAmountPaise)}* (Ref: ${p.paymentReference}, UTR: ${p.utrNumber || 'N/A'}) പരിശോധനയിലാണ്. എന്തെങ്കിലും കൂടുതൽ വിവരങ്ങൾ ആവശ്യമുണ്ടെങ്കിൽ ദയവായി അറിയിക്കുമല്ലോ.`
+      );
+      return (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            alignItems: compactCard ? 'stretch' : 'center',
+            width: '100%',
+            maxWidth: compactCard ? '100%' : '165px',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => openApproveModal(p)}
+            className="btn btn-primary"
+            style={{
+              padding: compactCard ? '10px 14px' : '6px 12px',
+              fontSize: compactCard ? '0.86rem' : '0.78rem',
+              borderRadius: '8px',
+              gap: '5px',
+              width: '100%',
+            }}
+          >
+            <CheckCircle2 size={15} />
+            <span>Approve Credit</span>
+          </button>
+          <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setReviewingPayment(p);
+                setReviewNotesInput(p.reviewNotes || '');
+              }}
+              style={{
+                flex: 1,
+                padding: compactCard ? '8px 10px' : '5px 8px',
+                borderRadius: '7px',
+                border: '1px solid #F59E0B',
+                background: '#FFFBEB',
+                color: '#B45309',
+                fontSize: compactCard ? '0.78rem' : '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Review
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setRejectingPayment(p);
+                setRejectReasonInput('');
+                setRejectFailureType('rejected');
+              }}
+              style={{
+                flex: 1,
+                padding: compactCard ? '8px 10px' : '5px 8px',
+                borderRadius: '7px',
+                border: '1px solid #FECACA',
+                background: '#FEF2F2',
+                color: '#DC2626',
+                fontSize: compactCard ? '0.78rem' : '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Reject
+            </button>
+            {compactCard && waUrl && (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  flex: 1,
+                  padding: '8px 10px',
+                  borderRadius: '7px',
+                  border: '1px solid #86EFAC',
+                  background: '#F0FDF4',
+                  color: '#15803D',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '4px',
+                }}
+              >
+                <MessageCircle size={13} />
+                <span>WhatsApp</span>
+              </a>
+            )}
+          </div>
+          {!compactCard && waUrl && (
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                width: '100%',
+                padding: '5px 8px',
+                borderRadius: '6px',
+                border: '1px solid #86EFAC',
+                background: '#F0FDF4',
+                color: '#15803D',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '4px',
+              }}
+            >
+              <MessageCircle size={12} />
+              <span>WhatsApp</span>
+            </a>
+          )}
+        </div>
+      );
+    }
+
+    if (p.status === 'verified_paid') {
+      const waUrl = buildWhatsAppLink(
+        p.contributorPhone || '',
+        `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ അയച്ച *${formatINRFromPaise(p.verifiedAmountPaise || p.expectedAmountPaise)}* സ്ഥിരീകരിച്ചിരിക്കുന്നു. جزاك الله خيرا كثيرا 🤲\n\n📄 രസീത് നമ്പർ: ER-${p.receiptNumber}\n🔗 രസീത് ലിങ്ക്: ${origin}/receipt/${p.receiptNumber || p.id}`
+      );
+      return (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: compactCard ? 'row' : 'column',
+            flexWrap: 'wrap',
+            gap: '6px',
+            alignItems: 'center',
+          }}
+        >
+          <span className="badge badge-success" style={{ fontSize: '0.72rem' }}>
+            ER-{p.receiptNumber}
+          </span>
+          <a
+            href={`/receipt/${p.receiptNumber || p.id}`}
+            target="_blank"
+            className="btn btn-outline"
+            style={{ padding: compactCard ? '7px 12px' : '5px 10px', fontSize: '0.76rem', gap: '4px' }}
+          >
+            <Receipt size={13} />
+            <span>Receipt</span>
+          </a>
+          {waUrl && (
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                padding: compactCard ? '7px 12px' : '4px 10px',
+                borderRadius: '7px',
+                border: '1px solid #86EFAC',
+                background: '#F0FDF4',
+                color: '#15803D',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+              }}
+            >
+              <MessageCircle size={13} />
+              <span>WhatsApp</span>
+            </a>
+          )}
+        </div>
+      );
+    }
+
+    if (p.status === 'rejected') {
+      return (
+        <span className="badge" style={{ background: '#FEE2E2', color: '#B91C1C', fontSize: '0.72rem' }}>
+          {(p.failureType || 'rejected').toUpperCase()}
+        </span>
+      );
+    }
+
+    if (p.status === 'initiated') {
+      const waUrl = buildWhatsAppLink(
+        p.contributorPhone || '',
+        `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ *${formatINRFromPaise(p.expectedAmountPaise)}* UPI വഴി അടയ്ക്കാൻ ശ്രമിച്ചത് (Ref: ${p.paymentReference}) കാണുന്നു.\n\nപേയ്‌മെന്റ് പൂർത്തിയാക്കിയതാണെങ്കിൽ ദയവായി UTR നമ്പറോ സ്ക്രീൻഷോട്ടോ പങ്കുവെക്കാമോ?`
+      );
+      return (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+            alignItems: compactCard ? 'stretch' : 'center',
+            width: '100%',
+            maxWidth: compactCard ? '100%' : '165px',
+          }}
+        >
+          {!compactCard && (
+            <span className="badge" style={{ background: '#DBEAFE', color: '#1D4ED8', fontSize: '0.68rem' }}>
+              Initiated • No User UTR
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => openApproveModal(p)}
+            className="btn btn-primary"
+            style={{
+              padding: compactCard ? '10px 14px' : '6px 12px',
+              fontSize: compactCard ? '0.86rem' : '0.78rem',
+              borderRadius: '8px',
+              gap: '5px',
+              width: '100%',
+            }}
+          >
+            <CheckCircle2 size={15} />
+            <span>Approve Credit</span>
+          </button>
+          <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+            {waUrl && (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  flex: 1,
+                  padding: compactCard ? '8px 10px' : '5px 6px',
+                  borderRadius: '7px',
+                  border: '1px solid #86EFAC',
+                  background: '#F0FDF4',
+                  color: '#15803D',
+                  fontSize: compactCard ? '0.78rem' : '0.72rem',
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '4px',
+                }}
+              >
+                <MessageCircle size={13} />
+                <span>WhatsApp</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setRejectingPayment(p);
+                setRejectReasonInput('');
+                setRejectFailureType('rejected');
+              }}
+              style={{
+                flex: 1,
+                padding: compactCard ? '8px 10px' : '5px 6px',
+                borderRadius: '7px',
+                border: '1px solid #FECACA',
+                background: '#FEF2F2',
+                color: '#DC2626',
+                fontSize: compactCard ? '0.78rem' : '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Reject
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
   return (
     <div style={{ maxWidth: '1160px', margin: '0 auto', paddingBottom: '60px' }}>
-      {/* Top Header */}
+      {/* Clean Compact Header */}
       <div style={{
         display: 'flex',
         flexWrap: 'wrap',
         justifyContent: 'space-between',
         alignItems: 'center',
-        gap: '16px',
-        marginBottom: '22px',
+        gap: '12px',
+        marginBottom: '16px',
       }}>
-        <div>
-          <span className="badge badge-gold" style={{ marginBottom: '6px' }}>
-            <ShieldCheck size={14} /> Dual-Control Payment &amp; Treasury Audit
-          </span>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--brand-900)', margin: '2px 0' }}>
-            Payment &amp; Cash Verification Queue
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-            Verify SBI Merchant UPI UTR proofs and field cash collections before updating confirmed totals &amp; issuing official receipts.
-          </p>
-        </div>
+        <h1 style={{ fontSize: 'clamp(1.35rem, 3vw, 1.7rem)', fontWeight: 900, color: 'var(--brand-900)', margin: 0 }}>
+          Payment &amp; Cash Verify
+        </h1>
 
         {/* Mode Switcher: UPI vs Cash */}
         <div style={{
           display: 'flex',
           background: '#FFFFFF',
-          borderRadius: '14px',
-          padding: '5px',
+          borderRadius: '12px',
+          padding: '4px',
           border: '1.5px solid var(--border-light)',
           gap: '4px',
+          width: 'fit-content',
         }}>
           <button
             type="button"
@@ -496,46 +777,45 @@ export default function CashVerificationPage() {
       {/* ============================================================ */}
       {queueMode === 'upi' && (
         <div>
-          {/* SBI Merchant Reference Bar */}
+          {/* Compact Bank/UPI Reference Strip */}
           <div style={{
             background: '#FFFFFF',
             border: '1px solid #E2E8F0',
-            borderRadius: '14px',
-            padding: '12px 18px',
-            marginBottom: '16px',
+            borderRadius: '12px',
+            padding: '10px 14px',
+            marginBottom: '12px',
             display: 'flex',
             flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: '10px',
-            fontSize: '0.82rem',
+            gap: '8px',
+            fontSize: '0.78rem',
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#0F172A', fontWeight: 700 }}>
-              <Building2 size={16} color="#0369A1" />
-              <span>SBI Merchant Comparison:</span>
-              <code style={{ background: '#F1F5F9', padding: '2px 8px', borderRadius: '6px' }}>{paymentSettings.merchantUpiId}</code>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0F172A', fontWeight: 700, flexWrap: 'wrap' }}>
+              <Building2 size={14} color="#0369A1" />
+              <code style={{ background: '#F1F5F9', padding: '2px 7px', borderRadius: '6px' }}>{paymentSettings.merchantUpiId || 'Not set'}</code>
             </div>
             <div style={{ color: '#475569' }}>
-              Account: <strong>{paymentSettings.bankAccountName}</strong> • A/C <code>{paymentSettings.bankAccountNumber}</code> • IFSC <code>{paymentSettings.bankIfsc}</code>
+              A/C <code>{paymentSettings.bankAccountNumber || '-'}</code> • {paymentSettings.bankIfsc || '-'}
             </div>
           </div>
 
           {/* Sub-Tabs */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' }}>
             {[
-              { id: 'pending_review', label: `Pending & Review (${upiPendingReview.length})` },
-              { id: 'verified_paid', label: `Verified Paid (${upiVerified.length})` },
-              { id: 'rejected', label: `Rejected / Failed (${upiRejected.length})` },
-              { id: 'initiated', label: `Initiated / No UTR (${upiInitiated.length})` },
+              { id: 'pending_review', label: `Pending (${upiPendingReview.length})` },
+              { id: 'verified_paid', label: `Verified (${upiVerified.length})` },
+              { id: 'rejected', label: `Rejected (${upiRejected.length})` },
+              { id: 'initiated', label: `No UTR (${upiInitiated.length})` },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setUpiTab(t.id as any)}
                 style={{
-                  padding: '8px 14px',
-                  borderRadius: '10px',
-                  fontSize: '0.84rem',
+                  padding: '7px 12px',
+                  borderRadius: '9px',
+                  fontSize: '0.8rem',
                   fontWeight: 700,
                   border: upiTab === t.id ? '2px solid var(--brand-800)' : '1px solid #CBD5E1',
                   background: upiTab === t.id ? 'var(--brand-50)' : '#FFFFFF',
@@ -549,378 +829,298 @@ export default function CashVerificationPage() {
           </div>
 
           {/* UPI Rows */}
-          <div style={{
-            background: '#FFFFFF',
-            borderRadius: 'var(--radius-xl)',
-            border: '1px solid var(--border-light)',
-            overflow: 'hidden',
-            boxShadow: 'var(--shadow-sm)',
-          }}>
-            {currentUpiRows.length === 0 ? (
-              <div style={{ padding: '56px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                <CheckCircle2 size={44} color="var(--status-success)" style={{ margin: '0 auto 10px' }} />
-                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-900)', margin: '0 0 4px' }}>
-                  No Records in This Queue
-                </h3>
-                <p style={{ fontSize: '0.88rem', margin: 0 }}>
-                  UPI payment submissions matching this status will appear here in real time.
-                </p>
+          {currentUpiRows.length === 0 ? (
+            <div style={{
+              background: '#FFFFFF',
+              borderRadius: 'var(--radius-xl)',
+              border: '1px solid var(--border-light)',
+              padding: '44px 16px',
+              textAlign: 'center',
+              color: 'var(--text-muted)',
+              boxShadow: 'var(--shadow-sm)',
+            }}>
+              <CheckCircle2 size={38} color="var(--status-success)" style={{ margin: '0 auto 8px' }} />
+              <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--brand-900)', margin: 0 }}>
+                No Records Found
+              </h3>
+            </div>
+          ) : (
+            <>
+              {/* Mobile Touch-Friendly Card List (No Sideways Scroll Needed) */}
+              <div className="verify-mobile-cards">
+                {currentUpiRows.map((p) => {
+                  const claimed = p.actualPaidPaise || p.expectedAmountPaise;
+                  const isMismatch =
+                    p.actualPaidPaise !== null &&
+                    p.actualPaidPaise !== undefined &&
+                    p.actualPaidPaise !== p.expectedAmountPaise;
+
+                  return (
+                    <div
+                      key={p.id}
+                      style={{
+                        background: '#FFFFFF',
+                        borderRadius: '16px',
+                        border: '1px solid #E2E8F0',
+                        padding: '14px',
+                        boxShadow: '0 1px 4px rgba(15, 23, 42, 0.04)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }}
+                    >
+                      {/* Top: Ref + Date left, Amount right */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                        <div>
+                          <div style={{ fontWeight: 900, fontFamily: 'monospace', fontSize: '0.94rem', color: '#0F172A' }}>
+                            {p.paymentReference}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748B' }}>
+                            {p.paymentDate} {p.status === 'initiated' ? '• No UTR' : ''}
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: 'right' }}>
+                          <div style={{ fontSize: '1.15rem', fontWeight: 900, color: isMismatch ? '#DC2626' : '#065F46' }}>
+                            {formatINRFromPaise(p.verifiedAmountPaise && p.status === 'verified_paid' ? p.verifiedAmountPaise : claimed)}
+                          </div>
+                          {isMismatch && (
+                            <span style={{ fontSize: '0.68rem', color: '#DC2626', fontWeight: 800 }}>
+                              Expected {formatINRFromPaise(p.expectedAmountPaise)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Contributor + UTR + Proof */}
+                      <div style={{ background: '#F8FAFC', borderRadius: '10px', padding: '10px 12px', fontSize: '0.82rem', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <strong style={{ color: '#0F172A' }}>{p.contributorName}</strong>
+                          <span style={{ color: '#475569', fontSize: '0.78rem' }}>{p.contributorPhone}</span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                          {p.offerId ? (
+                            <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#EFF6FF', color: '#1D4ED8', fontSize: '0.7rem', fontWeight: 700 }}>
+                              {p.offerNumber || p.offerId}
+                            </span>
+                          ) : (
+                            <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#ECFDF5', color: '#047857', fontSize: '0.7rem', fontWeight: 700 }}>
+                              Direct
+                            </span>
+                          )}
+
+                          {p.utrNumber ? (
+                            <button
+                              type="button"
+                              onClick={() => copyUtr(p.id, p.utrNumber)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                background: '#FFFFFF',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #CBD5E1',
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
+                                color: '#0F172A',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <span>UTR: {p.utrNumber}</span>
+                              {copiedUtrId === p.id ? <Check size={12} color="#16A34A" /> : <Copy size={12} />}
+                            </button>
+                          ) : null}
+                        </div>
+
+                        {p.screenshotUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setScreenshotModalUrl(p.screenshotUrl)}
+                            style={{
+                              alignSelf: 'flex-start',
+                              marginTop: '2px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              background: '#FFFFFF',
+                              border: '1px solid #CBD5E1',
+                              color: '#0F172A',
+                              fontSize: '0.74rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <Eye size={12} />
+                            <span>View Screenshot</span>
+                          </button>
+                        )}
+                        {p.reviewNotes && (
+                          <div style={{ fontSize: '0.74rem', color: '#B45309' }}>Note: {p.reviewNotes}</div>
+                        )}
+                        {p.rejectionReason && (
+                          <div style={{ fontSize: '0.74rem', color: '#B91C1C' }}>{p.rejectionReason}</div>
+                        )}
+                      </div>
+
+                      {/* Immediate Touch Action Buttons (Zero Sideways Scroll) */}
+                      <div>{renderUpiActions(p, true)}</div>
+                    </div>
+                  );
+                })}
               </div>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
-                  <thead>
-                    <tr style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', textAlign: 'left', borderBottom: '1px solid var(--border-light)' }}>
-                      <th style={{ padding: '14px 16px' }}>Ref / Attempt</th>
-                      <th style={{ padding: '14px 16px' }}>Contributor &amp; Link</th>
-                      <th style={{ padding: '14px 16px' }}>UTR / Payer / Proof</th>
-                      <th style={{ padding: '14px 16px', textAlign: 'right' }}>Expected vs Claimed</th>
-                      <th style={{ padding: '14px 16px', textAlign: 'center' }}>Actions / Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {currentUpiRows.map((p) => {
-                      const claimed = p.actualPaidPaise || p.expectedAmountPaise;
-                      const isMismatch =
-                        p.actualPaidPaise !== null &&
-                        p.actualPaidPaise !== undefined &&
-                        p.actualPaidPaise !== p.expectedAmountPaise;
 
-                      return (
-                        <tr key={p.id} style={{ borderBottom: '1px solid var(--border-light)' }}>
-                          <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
-                            <div style={{ fontWeight: 800, fontFamily: 'monospace', color: '#0F172A' }}>
-                              {p.paymentReference}
-                            </div>
-                            <div style={{ fontSize: '0.7rem', color: '#64748B', fontFamily: 'monospace' }}>
-                              {p.paymentAttemptId}
-                            </div>
-                            <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px' }}>
-                              {p.paymentDate}
-                            </div>
-                          </td>
+              {/* Desktop Table View */}
+              <div className="verify-desktop-table" style={{
+                background: '#FFFFFF',
+                borderRadius: 'var(--radius-xl)',
+                border: '1px solid var(--border-light)',
+                overflow: 'hidden',
+                boxShadow: 'var(--shadow-sm)',
+              }}>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
+                    <thead>
+                      <tr style={{ background: 'var(--bg-base)', color: 'var(--text-muted)', textAlign: 'left', borderBottom: '1px solid var(--border-light)' }}>
+                        <th style={{ padding: '14px 16px' }}>Ref / Attempt</th>
+                        <th style={{ padding: '14px 16px' }}>Contributor &amp; Link</th>
+                        <th style={{ padding: '14px 16px' }}>UTR / Payer / Proof</th>
+                        <th style={{ padding: '14px 16px', textAlign: 'right' }}>Expected vs Claimed</th>
+                        <th style={{ padding: '14px 16px', textAlign: 'center' }}>Actions / Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {currentUpiRows.map((p) => {
+                        const claimed = p.actualPaidPaise || p.expectedAmountPaise;
+                        const isMismatch =
+                          p.actualPaidPaise !== null &&
+                          p.actualPaidPaise !== undefined &&
+                          p.actualPaidPaise !== p.expectedAmountPaise;
 
-                          <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
-                            <strong style={{ color: '#0F172A', display: 'block' }}>{p.contributorName}</strong>
-                            <div style={{ fontSize: '0.78rem', color: '#475569' }}>
-                              {p.contributorPhone} {p.contributorPlace ? `• ${p.contributorPlace}` : ''}
-                            </div>
-                            <div style={{ marginTop: '4px' }}>
-                              {p.offerId ? (
-                                <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#EFF6FF', color: '#1D4ED8', fontSize: '0.7rem', fontWeight: 700 }}>
-                                  Offer: {p.offerNumber || p.offerId} ({p.paymentType === 'offer_partial' ? 'Partial' : 'Full'})
-                                </span>
+                        return (
+                          <tr key={p.id} style={{ borderBottom: '1px solid var(--border-light)' }}>
+                            <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                              <div style={{ fontWeight: 800, fontFamily: 'monospace', color: '#0F172A' }}>
+                                {p.paymentReference}
+                              </div>
+                              <div style={{ fontSize: '0.7rem', color: '#64748B', fontFamily: 'monospace' }}>
+                                {p.paymentAttemptId}
+                              </div>
+                              <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px' }}>
+                                {p.paymentDate}
+                              </div>
+                            </td>
+
+                            <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                              <strong style={{ color: '#0F172A', display: 'block' }}>{p.contributorName}</strong>
+                              <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                                {p.contributorPhone} {p.contributorPlace ? `• ${p.contributorPlace}` : ''}
+                              </div>
+                              <div style={{ marginTop: '4px' }}>
+                                {p.offerId ? (
+                                  <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#EFF6FF', color: '#1D4ED8', fontSize: '0.7rem', fontWeight: 700 }}>
+                                    Offer: {p.offerNumber || p.offerId} ({p.paymentType === 'offer_partial' ? 'Partial' : 'Full'})
+                                  </span>
+                                ) : (
+                                  <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#ECFDF5', color: '#047857', fontSize: '0.7rem', fontWeight: 700 }}>
+                                    Direct Contribution (No Offer)
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                              {p.utrNumber ? (
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#F8FAFC', padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>
+                                  <code style={{ fontWeight: 800, color: '#0F172A' }}>{p.utrNumber}</code>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyUtr(p.id, p.utrNumber)}
+                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 0 }}
+                                    title="Copy UTR"
+                                  >
+                                    {copiedUtrId === p.id ? <Check size={13} color="#16A34A" /> : <Copy size={13} />}
+                                  </button>
+                                </div>
                               ) : (
-                                <span style={{ padding: '2px 7px', borderRadius: '6px', background: '#ECFDF5', color: '#047857', fontSize: '0.7rem', fontWeight: 700 }}>
-                                  Direct Contribution (No Offer)
-                                </span>
+                                <span style={{ color: '#94A3B8', fontSize: '0.78rem' }}>No UTR submitted yet</span>
                               )}
-                            </div>
-                          </td>
-
-                          <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
-                            {p.utrNumber ? (
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#F8FAFC', padding: '4px 8px', borderRadius: '6px', border: '1px solid #CBD5E1' }}>
-                                <code style={{ fontWeight: 800, color: '#0F172A' }}>{p.utrNumber}</code>
+                              {p.payerName && (
+                                <div style={{ fontSize: '0.74rem', color: '#475569', marginTop: '4px' }}>
+                                  Payer: {p.payerName}
+                                </div>
+                              )}
+                              {p.screenshotUrl && (
                                 <button
                                   type="button"
-                                  onClick={() => copyUtr(p.id, p.utrNumber)}
-                                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', padding: 0 }}
-                                  title="Copy UTR"
+                                  onClick={() => setScreenshotModalUrl(p.screenshotUrl)}
+                                  style={{
+                                    marginTop: '6px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    background: '#F1F5F9',
+                                    border: '1px solid #CBD5E1',
+                                    color: '#0F172A',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
                                 >
-                                  {copiedUtrId === p.id ? <Check size={13} color="#16A34A" /> : <Copy size={13} />}
+                                  <Eye size={12} />
+                                  <span>View Screenshot</span>
                                 </button>
-                              </div>
-                            ) : (
-                              <span style={{ color: '#94A3B8', fontSize: '0.78rem' }}>No UTR submitted yet</span>
-                            )}
-                            {p.payerName && (
-                              <div style={{ fontSize: '0.74rem', color: '#475569', marginTop: '4px' }}>
-                                Payer: {p.payerName}
-                              </div>
-                            )}
-                            {p.screenshotUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setScreenshotModalUrl(p.screenshotUrl)}
-                                style={{
-                                  marginTop: '6px',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  padding: '3px 8px',
-                                  borderRadius: '6px',
-                                  background: '#F1F5F9',
-                                  border: '1px solid #CBD5E1',
-                                  color: '#0F172A',
-                                  fontSize: '0.72rem',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                <Eye size={12} />
-                                <span>View Screenshot</span>
-                              </button>
-                            )}
-                            {p.reviewNotes && (
-                              <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '4px' }}>
-                                Note: {p.reviewNotes}
-                              </div>
-                            )}
-                            {p.rejectionReason && (
-                              <div style={{ fontSize: '0.72rem', color: '#B91C1C', marginTop: '4px' }}>
-                                {p.failureType ? `[${p.failureType.toUpperCase()}] ` : ''}{p.rejectionReason}
-                              </div>
-                            )}
-                          </td>
-
-                          <td style={{ padding: '14px 16px', textAlign: 'right', verticalAlign: 'top' }}>
-                            <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-                              Expected: <strong>{formatINRFromPaise(p.expectedAmountPaise)}</strong>
-                            </div>
-                            {p.actualPaidPaise !== null && p.actualPaidPaise !== undefined && (
-                              <div style={{ fontSize: '1.05rem', fontWeight: 900, color: isMismatch ? '#DC2626' : '#15803D', marginTop: '2px' }}>
-                                Claimed: {formatINRFromPaise(claimed)}
-                              </div>
-                            )}
-                            {isMismatch && (
-                              <span style={{ display: 'inline-block', marginTop: '3px', padding: '2px 6px', borderRadius: '6px', background: '#FEF2F2', color: '#DC2626', fontSize: '0.68rem', fontWeight: 800 }}>
-                                ⚠️ Amount Mismatch
-                              </span>
-                            )}
-                            {p.verifiedAmountPaise && p.status === 'verified_paid' && (
-                              <div style={{ fontSize: '0.78rem', color: '#15803D', fontWeight: 700, marginTop: '2px' }}>
-                                Verified: {formatINRFromPaise(p.verifiedAmountPaise)}
-                              </div>
-                            )}
-                          </td>
-
-                          <td style={{ padding: '14px 16px', textAlign: 'center', verticalAlign: 'top' }}>
-                            {(p.status === 'pending_verification' || p.status === 'review_required') && (() => {
-                              const waUrl = buildWhatsAppLink(
-                                p.contributorPhone || '',
-                                `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ അയച്ച *${formatINRFromPaise(p.actualPaidPaise || p.expectedAmountPaise)}* (Ref: ${p.paymentReference}, UTR: ${p.utrNumber || 'N/A'}) പരിശോധനയിലാണ്. എന്തെങ്കിലും കൂടുതൽ വിവരങ്ങൾ ആവശ്യമുണ്ടെങ്കിൽ ദയവായി അറിയിക്കുമല്ലോ.`
-                              );
-                              return (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => openApproveModal(p)}
-                                    className="btn btn-primary"
-                                    style={{ padding: '6px 12px', fontSize: '0.78rem', borderRadius: '8px', gap: '5px', width: '100%', maxWidth: '165px' }}
-                                  >
-                                    <CheckCircle2 size={14} />
-                                    <span>Approve Credit</span>
-                                  </button>
-                                  <div style={{ display: 'flex', gap: '6px', width: '100%', maxWidth: '165px' }}>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActionError(null);
-                                        setReviewingPayment(p);
-                                        setReviewNotesInput(p.reviewNotes || '');
-                                      }}
-                                      style={{
-                                        flex: 1,
-                                        padding: '5px 8px',
-                                        borderRadius: '6px',
-                                        border: '1px solid #F59E0B',
-                                        background: '#FFFBEB',
-                                        color: '#B45309',
-                                        fontSize: '0.72rem',
-                                        fontWeight: 700,
-                                        cursor: 'pointer',
-                                      }}
-                                    >
-                                      Review
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActionError(null);
-                                        setRejectingPayment(p);
-                                        setRejectReasonInput('');
-                                        setRejectFailureType('rejected');
-                                      }}
-                                      style={{
-                                        flex: 1,
-                                        padding: '5px 8px',
-                                        borderRadius: '6px',
-                                        border: '1px solid #FECACA',
-                                        background: '#FEF2F2',
-                                        color: '#DC2626',
-                                        fontSize: '0.72rem',
-                                        fontWeight: 700,
-                                        cursor: 'pointer',
-                                      }}
-                                    >
-                                      Reject
-                                    </button>
-                                  </div>
-                                  {waUrl && (
-                                    <a
-                                      href={waUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      style={{
-                                        width: '100%',
-                                        maxWidth: '165px',
-                                        padding: '5px 8px',
-                                        borderRadius: '6px',
-                                        border: '1px solid #86EFAC',
-                                        background: '#F0FDF4',
-                                        color: '#15803D',
-                                        fontSize: '0.72rem',
-                                        fontWeight: 700,
-                                        textDecoration: 'none',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      <MessageCircle size={12} />
-                                      <span>WhatsApp</span>
-                                    </a>
-                                  )}
+                              )}
+                              {p.reviewNotes && (
+                                <div style={{ fontSize: '0.72rem', color: '#B45309', marginTop: '4px' }}>
+                                  Note: {p.reviewNotes}
                                 </div>
-                              );
-                            })()}
-
-                            {p.status === 'verified_paid' && (() => {
-                              const origin = typeof window !== 'undefined' ? window.location.origin : 'https://kuppam-collection.vercel.app';
-                              const waUrl = buildWhatsAppLink(
-                                p.contributorPhone || '',
-                                `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ അയച്ച *${formatINRFromPaise(p.verifiedAmountPaise || p.expectedAmountPaise)}* സ്ഥിരീകരിച്ചിരിക്കുന്നു. جزاك الله خيرا كثيرا 🤲\n\n📄 രസീത് നമ്പർ: ER-${p.receiptNumber}\n🔗 രസീത് ലിങ്ക്: ${origin}/receipt/${p.receiptNumber || p.id}`
-                              );
-                              return (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center' }}>
-                                  <span className="badge badge-success" style={{ fontSize: '0.72rem' }}>
-                                    ER-{p.receiptNumber}
-                                  </span>
-                                  <a
-                                    href={`/receipt/${p.receiptNumber || p.id}`}
-                                    target="_blank"
-                                    className="btn btn-outline"
-                                    style={{ padding: '5px 10px', fontSize: '0.75rem', gap: '4px' }}
-                                  >
-                                    <Receipt size={13} />
-                                    <span>Receipt</span>
-                                  </a>
-                                  {waUrl && (
-                                    <a
-                                      href={waUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      style={{
-                                        padding: '4px 10px',
-                                        borderRadius: '6px',
-                                        border: '1px solid #86EFAC',
-                                        background: '#F0FDF4',
-                                        color: '#15803D',
-                                        fontSize: '0.72rem',
-                                        fontWeight: 700,
-                                        textDecoration: 'none',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '4px',
-                                      }}
-                                    >
-                                      <MessageCircle size={12} />
-                                      <span>Send WhatsApp</span>
-                                    </a>
-                                  )}
+                              )}
+                              {p.rejectionReason && (
+                                <div style={{ fontSize: '0.72rem', color: '#B91C1C', marginTop: '4px' }}>
+                                  {p.failureType ? `[${p.failureType.toUpperCase()}] ` : ''}{p.rejectionReason}
                                 </div>
-                              );
-                            })()}
+                              )}
+                            </td>
 
-                            {p.status === 'rejected' && (
-                              <span className="badge" style={{ background: '#FEE2E2', color: '#B91C1C', fontSize: '0.72rem' }}>
-                                {(p.failureType || 'rejected').toUpperCase()}
-                              </span>
-                            )}
-
-                            {p.status === 'initiated' && (() => {
-                              const waUrl = buildWhatsAppLink(
-                                p.contributorPhone || '',
-                                `അസ്സലാമു അലൈക്കും ബഹുമാനപ്പെട്ട *${p.contributorName || 'സഹോദരൻ/സഹോദരി'}*,\n\nസലഫി മസ്ജിദ് കുപ്പം ഫണ്ട് റെയ്‌സിംഗിലേക്ക് താങ്കൾ *${formatINRFromPaise(p.expectedAmountPaise)}* UPI വഴി അടയ്ക്കാൻ ശ്രമിച്ചത് (Ref: ${p.paymentReference}) കാണുന്നു.\n\nപേയ്‌മെന്റ് പൂർത്തിയാക്കിയതാണെങ്കിൽ ദയവായി UTR നമ്പറോ സ്ക്രീൻഷോട്ടോ പങ്കുവെക്കാമോ?`
-                              );
-                              return (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center' }}>
-                                  <span className="badge" style={{ background: '#DBEAFE', color: '#1D4ED8', fontSize: '0.68rem' }}>
-                                    Initiated • No User UTR
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => openApproveModal(p)}
-                                    className="btn btn-primary"
-                                    style={{ padding: '6px 12px', fontSize: '0.78rem', borderRadius: '8px', gap: '5px', width: '100%', maxWidth: '165px' }}
-                                  >
-                                    <CheckCircle2 size={14} />
-                                    <span>Approve Credit</span>
-                                  </button>
-                                  <div style={{ display: 'flex', gap: '5px', width: '100%', maxWidth: '165px' }}>
-                                    {waUrl && (
-                                      <a
-                                        href={waUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        style={{
-                                          flex: 1,
-                                          padding: '5px 6px',
-                                          borderRadius: '6px',
-                                          border: '1px solid #86EFAC',
-                                          background: '#F0FDF4',
-                                          color: '#15803D',
-                                          fontSize: '0.72rem',
-                                          fontWeight: 700,
-                                          textDecoration: 'none',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          gap: '4px',
-                                        }}
-                                        title="Ask contributor on WhatsApp"
-                                      >
-                                        <MessageCircle size={12} />
-                                        <span>WhatsApp</span>
-                                      </a>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setActionError(null);
-                                        setRejectingPayment(p);
-                                        setRejectReasonInput('');
-                                        setRejectFailureType('rejected');
-                                      }}
-                                      style={{
-                                        flex: 1,
-                                        padding: '5px 6px',
-                                        borderRadius: '6px',
-                                        border: '1px solid #FECACA',
-                                        background: '#FEF2F2',
-                                        color: '#DC2626',
-                                        fontSize: '0.72rem',
-                                        fontWeight: 700,
-                                        cursor: 'pointer',
-                                      }}
-                                    >
-                                      Reject
-                                    </button>
-                                  </div>
+                            <td style={{ padding: '14px 16px', textAlign: 'right', verticalAlign: 'top' }}>
+                              <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                                Expected: <strong>{formatINRFromPaise(p.expectedAmountPaise)}</strong>
+                              </div>
+                              {p.actualPaidPaise !== null && p.actualPaidPaise !== undefined && (
+                                <div style={{ fontSize: '1.05rem', fontWeight: 900, color: isMismatch ? '#DC2626' : '#15803D', marginTop: '2px' }}>
+                                  Claimed: {formatINRFromPaise(claimed)}
                                 </div>
-                              );
-                            })()}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                              )}
+                              {isMismatch && (
+                                <span style={{ display: 'inline-block', marginTop: '3px', padding: '2px 6px', borderRadius: '6px', background: '#FEF2F2', color: '#DC2626', fontSize: '0.68rem', fontWeight: 800 }}>
+                                  ⚠️ Amount Mismatch
+                                </span>
+                              )}
+                              {p.verifiedAmountPaise && p.status === 'verified_paid' && (
+                                <div style={{ fontSize: '0.78rem', color: '#15803D', fontWeight: 700, marginTop: '2px' }}>
+                                  Verified: {formatINRFromPaise(p.verifiedAmountPaise)}
+                                </div>
+                              )}
+                            </td>
+
+                            <td style={{ padding: '14px 16px', textAlign: 'center', verticalAlign: 'top' }}>
+                              {renderUpiActions(p, false)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       )}
 
@@ -973,7 +1173,129 @@ export default function CashVerificationPage() {
             </div>
           </div>
 
-          <div style={{
+          <div className="verify-mobile-cards" style={{ marginBottom: '12px' }}>
+            {activeTab === 'pending' ? (
+              pendingList.length > 0 ? (
+                pendingList.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      background: '#FFFFFF',
+                      borderRadius: '16px',
+                      border: '1px solid #E2E8F0',
+                      padding: '14px',
+                      boxShadow: '0 1px 4px rgba(15, 23, 42, 0.04)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div>
+                        <div style={{ fontWeight: 800, color: 'var(--brand-900)', fontSize: '0.92rem' }}>
+                          {item.receiptNumber}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#64748B', textTransform: 'capitalize' }}>
+                          {item.quantity} {item.offerType}
+                        </div>
+                      </div>
+                      <div style={{ fontSize: '1.18rem', fontWeight: 900, color: 'var(--brand-900)', fontFamily: 'var(--font-display)' }}>
+                        {formatINRFromPaise(item.amountPaise)}
+                      </div>
+                    </div>
+
+                    <div style={{ background: '#F8FAFC', borderRadius: '10px', padding: '10px 12px', fontSize: '0.82rem' }}>
+                      <strong style={{ color: 'var(--brand-900)', display: 'block' }}>{item.contributorName || 'Well Wisher'}</strong>
+                      <div style={{ color: '#475569', fontSize: '0.78rem' }}>
+                        +91 {item.contributorPhone} • Collector: {item.collectorName}
+                      </div>
+                      {item.notes && <div style={{ color: '#64748B', fontSize: '0.75rem', marginTop: '3px' }}>&quot;{item.notes}&quot;</div>}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleApprove(item.id)}
+                        className="btn btn-primary"
+                        style={{ flex: 2, padding: '10px 12px', fontSize: '0.86rem', borderRadius: '10px', gap: '6px' }}
+                      >
+                        <CheckCircle2 size={15} />
+                        <span>Verify Cash</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReject(item.id)}
+                        style={{
+                          flex: 1,
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          border: '1px solid #FECACA',
+                          color: '#DC2626',
+                          fontSize: '0.84rem',
+                          fontWeight: 700,
+                          background: '#FEF2F2',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '4px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <XCircle size={15} />
+                        <span>Reject</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div style={{ background: '#FFFFFF', borderRadius: '16px', border: '1px solid var(--border-light)', padding: '40px 16px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <CheckCircle2 size={38} color="var(--status-success)" style={{ margin: '0 auto 8px' }} />
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--brand-900)', margin: 0 }}>
+                    No Pending Cash
+                  </h3>
+                </div>
+              )
+            ) : (
+              verifiedList.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    background: '#FFFFFF',
+                    borderRadius: '16px',
+                    border: '1px solid #E2E8F0',
+                    padding: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ color: 'var(--brand-900)' }}>{item.receiptNumber}</strong>
+                    <strong style={{ color: 'var(--brand-800)', fontSize: '1.08rem' }}>{formatINRFromPaise(item.amountPaise)}</strong>
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#475569' }}>
+                    <strong>{item.contributorName || 'Well Wisher'}</strong> • +91 {item.contributorPhone}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span className="badge badge-success" style={{ fontSize: '0.72rem' }}>
+                      {item.verifiedByName || 'Verified'}
+                    </span>
+                    <a
+                      href={`/receipt/${item.erNo || item.receiptNumber || item.id}?donor=${encodeURIComponent(item.contributorName || 'Well Wisher')}&phone=${item.contributorPhone || ''}&amount=${item.amountPaise}&type=${item.offerType}&qty=${item.quantity}&er=${item.erNo || item.receiptNumber || ''}&account=${item.receivingEntity || 'unit'}`}
+                      target="_blank"
+                      className="btn btn-outline"
+                      style={{ padding: '7px 12px', fontSize: '0.78rem', gap: '5px' }}
+                    >
+                      <Receipt size={14} />
+                      <span>View Receipt</span>
+                    </a>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="verify-desktop-table" style={{
             background: '#FFFFFF',
             borderRadius: 'var(--radius-xl)',
             border: '1px solid var(--border-light)',
@@ -1061,12 +1383,11 @@ export default function CashVerificationPage() {
                   </table>
                 </div>
               ) : (
-                <div style={{ padding: '60px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <CheckCircle2 size={48} color="var(--status-success)" style={{ margin: '0 auto 12px' }} />
-                  <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--brand-900)' }}>
-                    Cash Verification Queue Clear
+                <div style={{ padding: '44px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <CheckCircle2 size={42} color="var(--status-success)" style={{ margin: '0 auto 10px' }} />
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--brand-900)', margin: 0 }}>
+                    No Pending Cash
                   </h3>
-                  <p style={{ fontSize: '0.9rem' }}>All recorded cash entries have been audited and verified into the official fund.</p>
                 </div>
               )
             ) : (
@@ -1338,6 +1659,25 @@ export default function CashVerificationPage() {
           </div>
         </div>
       )}
+
+      <style jsx>{`
+        .verify-mobile-cards {
+          display: none;
+        }
+        .verify-desktop-table {
+          display: block;
+        }
+        @media (max-width: 767px) {
+          .verify-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+          }
+          .verify-desktop-table {
+            display: none;
+          }
+        }
+      `}</style>
     </div>
   );
 }
