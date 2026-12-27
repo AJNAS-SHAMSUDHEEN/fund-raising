@@ -264,29 +264,26 @@ export default function Navbar() {
               </nav>
             </div>
 
-            {/* Drawer Bottom: Discreet Committee Portal Link (auto-opens dashboard when signed in) */}
-            <div style={{ paddingTop: '16px', borderTop: '1px solid #F1F5F9' }}>
+            {/* Drawer Bottom: Icon-only Portal Button (auto-opens dashboard when signed in) */}
+            <div style={{ paddingTop: '16px', borderTop: '1px solid #F1F5F9', display: 'flex', justifyContent: 'flex-end' }}>
               <Link
                 href="/admin"
+                aria-label="Portal"
                 onClick={() => setIsMenuOpen(false)}
                 style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '8px',
-                  padding: '11px 14px',
+                  width: '42px',
+                  height: '42px',
                   borderRadius: '10px',
-                  color: '#64748B',
-                  fontWeight: 600,
-                  fontSize: '0.84rem',
                   textDecoration: 'none',
                   background: '#F8FAFC',
                   border: '1px solid #E2E8F0',
                   transition: 'all 0.15s ease',
                 }}
               >
-                <Building2 size={15} color="#94A3B8" />
-                <span>Committee Portal</span>
+                <Building2 size={18} color="#94A3B8" />
               </Link>
             </div>
           </div>
