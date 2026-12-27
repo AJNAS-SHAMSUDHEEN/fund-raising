@@ -5,6 +5,8 @@ import {
   signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
   User
 } from 'firebase/auth';
 import {
@@ -217,6 +219,8 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    setPersistence(auth, browserLocalPersistence).catch(() => {});
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser: User | null) => {
       if (firebaseUser) {
         // Super Admin verified by Firebase Auth (must exist in Firebase Console Users)
@@ -253,6 +257,7 @@ export function AdminAuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       localStorage.removeItem('masjid_volunteer_session');
+      await setPersistence(auth, browserLocalPersistence).catch(() => {});
 
       const cred = await signInWithEmailAndPassword(auth, cleanEmail, pass);
       const user: AdminUser = {

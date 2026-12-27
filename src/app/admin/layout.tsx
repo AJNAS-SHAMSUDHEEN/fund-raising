@@ -39,21 +39,27 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const [modalError, setModalError] = useState('');
   const [isAddingVol, setIsAddingVol] = useState(false);
 
+  const isLoginPage = pathname === '/admin/login';
+
   // Auto-close mobile drawer when navigating
   useEffect(() => {
     setIsMobileDrawerOpen(false);
   }, [pathname]);
 
   useEffect(() => {
-    if (!isLoading && !adminUser) {
-      router.replace('/');
+    if (!isLoading && !adminUser && !isLoginPage) {
+      router.replace('/admin/login');
     } else if (!isLoading && adminUser && adminUser.role === 'volunteer') {
       const restrictedForVolunteer = ['/admin/cash', '/admin/verify', '/admin/events', '/admin/settings'];
       if (restrictedForVolunteer.includes(pathname) || pathname === '/admin') {
         router.replace('/admin/reports');
       }
     }
-  }, [adminUser, isLoading, pathname, router]);
+  }, [adminUser, isLoading, isLoginPage, pathname, router]);
+
+  if (isLoginPage) {
+    return <>{children}</>;
+  }
 
   if (isLoading || !adminUser) {
     return (
@@ -364,7 +370,7 @@ function AdminLayoutInner({ children }: { children: React.ReactNode }) {
             onClick={async () => {
               setIsMobileDrawerOpen(false);
               await logout();
-              router.replace('/');
+              router.replace('/admin/login');
             }}
             style={{
               display: 'flex',

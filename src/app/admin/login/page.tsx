@@ -1,7 +1,5 @@
-import { notFound } from 'next/navigation';
+import AdminLoginPortal from '@/components/admin/AdminLoginPortal';
 
-export const dynamic = 'force-dynamic';
-
-export default function AdminLoginBlockedPage() {
-  notFound();
+export default function AdminLoginPage() {
+  return <AdminLoginPortal />;
 }

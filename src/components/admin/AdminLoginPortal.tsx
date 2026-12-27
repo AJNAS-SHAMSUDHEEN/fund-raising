@@ -8,7 +8,7 @@ import { ShieldCheck, Lock, Smartphone, AlertCircle, ArrowRight, FlaskConical } 
 
 export default function AdminLoginPortal() {
   const router = useRouter();
-  const { loginWithEmail, loginWithVolunteerPin, loginAsLocalTestAdmin, adminUser } = useAdminAuth();
+  const { loginWithEmail, loginWithVolunteerPin, loginAsLocalTestAdmin, adminUser, isLoading } = useAdminAuth();
   const [localTestActive, setLocalTestActive] = useState(false);
 
   React.useEffect(() => {
@@ -28,10 +28,10 @@ export default function AdminLoginPortal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   React.useEffect(() => {
-    if (adminUser) {
+    if (!isLoading && adminUser) {
       router.replace(adminUser.role === 'volunteer' ? '/admin/reports' : '/admin');
     }
-  }, [adminUser, router]);
+  }, [adminUser, isLoading, router]);
 
   const handleSuperAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,7 +42,7 @@ export default function AdminLoginPortal() {
     setIsSubmitting(false);
 
     if (res.success) {
-      router.replace('/admin/reports');
+      router.replace('/admin');
     } else {
       setErrorMsg(res.error || 'Authentication failed. Please verify credentials.');
     }
@@ -62,6 +62,31 @@ export default function AdminLoginPortal() {
       setErrorMsg(res.error || 'Invalid Mobile Number or PIN.');
     }
   };
+
+  if (isLoading || adminUser) {
+    return (
+      <div style={{
+        minHeight: '80vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '12px',
+        color: 'var(--brand-900)',
+      }}>
+        <div style={{
+          width: '34px',
+          height: '34px',
+          border: '3px solid var(--brand-100)',
+          borderTopColor: 'var(--brand-800)',
+          borderRadius: '50%',
+          animation: 'spin 0.8s linear infinite',
+        }} />
+        <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Opening Committee Portal...</span>
+        <style jsx>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
 
   return (
     <div style={{
